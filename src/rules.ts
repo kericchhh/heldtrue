@@ -1,0 +1,192 @@
+import { win32 } from "node:path";
+import { quote } from "./quote.ts";
+import { fail, mapValue, succeed } from "./result.ts";
+import type { Result, SourceError } from "./result.ts";
+import { suggestKey } from "./suggest.ts";
+import { readToml, tableFields } from "./toml.ts";
+import type { TomlField } from "./toml.ts";
+
+export type Level = "warn" | "block";
+
+export interface Link {
+  readonly file: string;
+  readonly fragment?: string;
+  readonly line: number;
+}
+
+export interface Boundary {
+  readonly from: string;
+  readonly cannotImport: readonly string[];
+}
+
+export interface Rule {
+  readonly id: string;
+  readonly line: number;
+  readonly promise: string;
+  readonly level: Level;
+  readonly test?: Link;
+  readonly prove?: Link;
+  readonly boundary?: Boundary;
+}
+
+type RuleDraft = Partial<Omit<Rule, "id" | "line">>;
+type BoundaryDraft = Partial<Boundary>;
+type FieldReader<Draft, Key> = (draft: Draft, key: Key, field: TomlField) => Result<Draft>;
+
+const RULE_KEYS = ["promise", "level", "test", "prove", "boundary"] as const;
+const BOUNDARY_KEYS = ["from", "cannot-import"] as const;
+const DEFAULT_LEVEL: Level = "warn";
+const DOT_SEGMENT_OR_TRAILING_SLASH = /(^|[\\/])\.\.?([\\/]|$)|[\\/]$/;
+const LINE_BREAKS = /[\n\r\v\f\u0085\u2028\u2029]+/g;
+
+type RuleKey = (typeof RULE_KEYS)[number];
+type BoundaryKey = (typeof BOUNDARY_KEYS)[number];
+
+export function parseRules(source: string): Result<readonly Rule[]> {
+  const document = readToml(source);
+  if (!document.ok) return document;
+  const rules: Rule[] = [];
+  for (const field of document.value) {
+    const rule = readRule(field);
+    if (!rule.ok) return rule;
+    rules.push(rule.value);
+  }
+  return succeed(rules);
+}
+
+export function formatRuleError(file: string, { line, message }: SourceError): string {
+  return `${file}:${line}: ${message}`.replace(LINE_BREAKS, " ");
+}
+
+function readRule(field: TomlField): Result<Rule> {
+  const { key: id, line } = field;
+  if (!isKebabCase(id)) {
+    return fail(line, `rule id ${quote(id)} must be kebab-case, like "undo-restores-state"`);
+  }
+  const fields = tableFields(field);
+  if (fields === undefined) return fail(line, `"${id}" must be a rule table, written as [${id}]`);
+  const draft = readFields(fields, RULE_KEYS, {}, readRuleField);
+  return draft.ok ? completeRule(id, line, draft.value) : draft;
+}
+
+function completeRule(id: string, line: number, draft: RuleDraft): Result<Rule> {
+  const { promise, level = DEFAULT_LEVEL, ...evidence } = draft;
+  if (promise === undefined) return fail(line, `rule "${id}" is missing "promise"`);
+  if (Object.keys(evidence).length === 0) {
+    return fail(line, `rule "${id}" has no evidence: add "test", "prove" or "boundary"`);
+  }
+  return succeed({ id, line, promise, level, ...evidence });
+}
+
+function readRuleField(draft: RuleDraft, key: RuleKey, field: TomlField): Result<RuleDraft> {
+  switch (key) {
+    case "promise":
+      return mapValue(readText(field), (promise) => ({ ...draft, promise }));
+    case "level":
+      return mapValue(readLevel(field), (level) => ({ ...draft, level }));
+    case "test":
+      return mapValue(readLink(field), (test) => ({ ...draft, test }));
+    case "prove":
+      return mapValue(readLink(field), (prove) => ({ ...draft, prove }));
+    case "boundary":
+      return mapValue(readBoundary(field), (boundary) => ({ ...draft, boundary }));
+  }
+}
+
+function readBoundary(field: TomlField): Result<Boundary> {
+  const fields = tableFields(field);
+  if (fields === undefined) {
+    return fail(field.line, '"boundary" must be a table with "from" and "cannot-import"');
+  }
+  const draft = readFields(fields, BOUNDARY_KEYS, {}, readBoundaryField);
+  if (!draft.ok) return draft;
+  const { from, cannotImport } = draft.value;
+  if (from === undefined) return fail(field.line, '"boundary" is missing "from"');
+  if (cannotImport === undefined) return fail(field.line, '"boundary" is missing "cannot-import"');
+  return succeed({ from, cannotImport });
+}
+
+function readBoundaryField(draft: BoundaryDraft, key: BoundaryKey, field: TomlField): Result<BoundaryDraft> {
+  switch (key) {
+    case "from":
+      return mapValue(readText(field), (from) => ({ ...draft, from }));
+    case "cannot-import":
+      return mapValue(readTextList(field), (cannotImport) => ({ ...draft, cannotImport }));
+  }
+}
+
+function readFields<Draft, Key extends string>(
+  fields: readonly TomlField[],
+  knownKeys: readonly Key[],
+  emptyDraft: Draft,
+  readField: FieldReader<Draft, Key>,
+): Result<Draft> {
+  let draft = emptyDraft;
+  for (const field of fields) {
+    const key = knownKeys.find((known) => known === field.key);
+    if (key === undefined) return rejectUnknownKey(field, knownKeys);
+    const next = readField(draft, key, field);
+    if (!next.ok) return next;
+    draft = next.value;
+  }
+  return succeed(draft);
+}
+
+function readText({ key, line, value }: TomlField): Result<string> {
+  return isText(value) ? succeed(value) : fail(line, `"${key}" must be a non-empty string`);
+}
+
+function readTextList({ key, line, value }: TomlField): Result<readonly string[]> {
+  return isTextList(value) ? succeed(value) : fail(line, `"${key}" must be a non-empty array of non-empty strings`);
+}
+
+function readLevel({ line, value }: TomlField): Result<Level> {
+  return isLevel(value) ? succeed(value) : fail(line, '"level" must be "warn" or "block"');
+}
+
+function readLink({ key, line, value }: TomlField): Result<Link> {
+  const link = typeof value === "string" ? parseLink(value, line) : undefined;
+  return link === undefined
+    ? fail(
+        line,
+        `"${key}" must be a link like "path/to/file" or "path/to/file#name", relative and without ".", ".." or a trailing slash`,
+      )
+    : succeed(link);
+}
+
+function parseLink(text: string, line: number): Link | undefined {
+  const [file, fragment, ...extra] = text.split("#");
+  if (!isRepositoryPath(file) || extra.length > 0) return undefined;
+  if (fragment === undefined) return { file, line };
+  return isTrimmedText(fragment) ? { file, fragment, line } : undefined;
+}
+
+function isText(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function isTrimmedText(value: unknown): value is string {
+  return isText(value) && value === value.trim();
+}
+
+function isRepositoryPath(value: unknown): value is string {
+  return isTrimmedText(value) && win32.parse(value).root === "" && !DOT_SEGMENT_OR_TRAILING_SLASH.test(value);
+}
+
+function isTextList(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.length > 0 && value.every(isText);
+}
+
+function isLevel(value: unknown): value is Level {
+  return value === "warn" || value === "block";
+}
+
+function isKebabCase(text: string): boolean {
+  return text.split("-").every((word) => /^[a-z0-9]+$/.test(word));
+}
+
+function rejectUnknownKey({ key, line }: TomlField, knownKeys: readonly string[]): Result<never> {
+  const suggestion = suggestKey(key, knownKeys);
+  const hint = suggestion === undefined ? "" : `, did you mean "${suggestion}"?`;
+  return fail(line, `unknown key ${quote(key)}${hint}`);
+}
