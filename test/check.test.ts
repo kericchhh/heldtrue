@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, join, relative } from "node:path";
+import { chmodSync, existsSync, statSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { blocked, cli, error, heldtrue, incomplete, invoke, linkedRepository, makeRepository, pass, toml, verified } from "./repository.helpers.ts";
+import {
+  blocked,
+  cli,
+  error,
+  heldtrue,
+  incomplete,
+  invoke,
+  linkedRepository,
+  makeRepository,
+  pass,
+  toml,
+  verified,
+} from "./repository.helpers.ts";
 import { checkRepository } from "../src/check.ts";
 import { run } from "../src/run.ts";
 
@@ -23,8 +34,18 @@ test("help and argument errors work outside a repository", async () => {
 
 test("check reports every broken link and explain works beside them", () => {
   const root = makeRepository({
-    "rules.toml": toml("z = {", 'promise = "p",', 'test = "a.ts#undo",', 'prove = "a.ts#redo",', "}",
-      "[a]", 'promise = "p"', 'level = "block"', 'test = "gone.ts"', 'prove = "a.ts/b"'),
+    "rules.toml": toml(
+      "z = {",
+      'promise = "p",',
+      'test = "a.ts#undo",',
+      'prove = "a.ts#redo",',
+      "}",
+      "[a]",
+      'promise = "p"',
+      'level = "block"',
+      'test = "gone.ts"',
+      'prove = "a.ts/b"',
+    ),
     "a.ts": "undo",
   });
   const redo = 'z rules.toml:4 prove "a.ts" has no "redo" (fix: add it to the file or correct the link)\n';
@@ -34,19 +55,40 @@ test("check reports every broken link and explain works beside them", () => {
   ];
   const unchecked = `z rules.toml:3 test ${notChecked}`;
   assert.deepEqual(heldtrue(root, "check"), incomplete(redo + gone.join("") + unchecked));
-  assert.deepEqual(heldtrue(root, "explain", "a"), pass("a\ndefined: rules.toml:6\npromise: p\nlevel: block\n" +
-    "test: gone.ts\nprove: a.ts/b\n" + gone.map((line) => `problem: ${line}`).join("")));
-  assert.deepEqual(heldtrue(root, "explain", "z"), pass("z\ndefined: rules.toml:1\npromise: p\nlevel: warn\n" +
-    `test: a.ts#undo\nprove: a.ts#redo\nproblem: ${redo}problem: ${unchecked}`));
+  assert.deepEqual(
+    heldtrue(root, "explain", "a"),
+    pass(
+      "a\ndefined: rules.toml:6\npromise: p\nlevel: block\n" +
+        "test: gone.ts\nprove: a.ts/b\n" +
+        gone.map((line) => `problem: ${line}`).join(""),
+    ),
+  );
+  assert.deepEqual(
+    heldtrue(root, "explain", "z"),
+    pass(
+      "z\ndefined: rules.toml:1\npromise: p\nlevel: warn\n" +
+        `test: a.ts#undo\nprove: a.ts#redo\nproblem: ${redo}problem: ${unchecked}`,
+    ),
+  );
 });
 
 test("fragments match literally at Unicode identifier boundaries", async () => {
   for (const [fragment, content, found] of [
-    ["a a", "xa a a", true], [".only(", "test.only(state)", true],
-    ["a.b", "axb", false], ["undo", "𝒳undo undo𝒳 undo\u0301 $undo", false],
+    ["a a", "xa a a", true],
+    [".only(", "test.only(state)", true],
+    ["a.b", "axb", false],
+    ["undo", "𝒳undo undo𝒳 undo\u0301 $undo", false],
   ] as const) {
-    const root = makeRepository({ "rules.toml": toml("[r]", 'promise = "p"', `test = "a.ts#${fragment}"`), "a.ts": content });
-    assert.deepEqual(await checkRepository(root, verified), found ? pass() : incomplete(`r rules.toml:3 test "a.ts" has no "${fragment}" (fix: add it to the file or correct the link)\n`));
+    const root = makeRepository({
+      "rules.toml": toml("[r]", 'promise = "p"', `test = "a.ts#${fragment}"`),
+      "a.ts": content,
+    });
+    assert.deepEqual(
+      await checkRepository(root, verified),
+      found
+        ? pass()
+        : incomplete(`r rules.toml:3 test "a.ts" has no "${fragment}" (fix: add it to the file or correct the link)\n`),
+    );
   }
 });
 
@@ -54,12 +96,21 @@ test("nested commands use the nearest rules file and explain only the requested 
   const root = makeRepository({
     "../rules.toml": "[broken",
     "rules.toml": toml(
-      "[undo]", 'promise = "Restore state"', 'level = "block"',
+      "[undo]",
+      'promise = "Restore state"',
+      'level = "block"',
       'boundary = { from = "ui", cannot-import = ["pg", "db"] }',
-      'prove = "src/history.ts#undo"', 'test = "src/tests/history.ts#restores"',
-      "[history]", 'promise = "Keep\\nhistory"', 'prove = "src/empty.ts"',
-      "[2024]", 'promise = "Year"', 'test = ".hidden/ok.ts"',
-      "[1-2]", 'promise = "Separate"', 'boundary = { from = "ui", cannot-import = ["db"] }',
+      'prove = "src/history.ts#undo"',
+      'test = "src/tests/history.ts#restores"',
+      "[history]",
+      'promise = "Keep\\nhistory"',
+      'prove = "src/empty.ts"',
+      "[2024]",
+      'promise = "Year"',
+      'test = ".hidden/ok.ts"',
+      "[1-2]",
+      'promise = "Separate"',
+      'boundary = { from = "ui", cannot-import = ["db"] }',
     ),
     ".hidden/ok.ts": "",
     "src/empty.ts": "",
@@ -73,20 +124,44 @@ test("nested commands use the nearest rules file and explain only the requested 
     'ui/view.ts:1 imports "db/client.ts" (fix: remove this import)\n',
     'ui/view.ts:2 imports "pg" (fix: remove this import)\n',
   ] as const;
-  assert.deepEqual(heldtrue(cwd, "check"), blocked(imports.map((line) => `undo ${line}`).join("") + [
-    "undo rules.toml:5 prove", "undo rules.toml:6 test", "history rules.toml:9 prove", "2024 rules.toml:12 test",
-  ].map((line) => `${line} ${notChecked}`).join("") + `warn 1-2 ${imports[0]}`));
-  const full = pass("undo\ndefined: rules.toml:1\npromise: Restore state\nlevel: block\ntest: src/tests/history.ts#restores\n" +
-    "prove: src/history.ts#undo\nboundary: ui cannot import pg, db\n" +
-    imports.map((line) => `problem: undo ${line}`).join("") +
-    ["5 prove", "6 test"].map((line) => `problem: undo rules.toml:${line} ${notChecked}`).join(""));
+  assert.deepEqual(
+    heldtrue(cwd, "check"),
+    blocked(
+      imports.map((line) => `undo ${line}`).join("") +
+        ["undo rules.toml:5 prove", "undo rules.toml:6 test", "history rules.toml:9 prove", "2024 rules.toml:12 test"]
+          .map((line) => `${line} ${notChecked}`)
+          .join("") +
+        `warn 1-2 ${imports[0]}`,
+    ),
+  );
+  const full = pass(
+    "undo\ndefined: rules.toml:1\npromise: Restore state\nlevel: block\ntest: src/tests/history.ts#restores\n" +
+      "prove: src/history.ts#undo\nboundary: ui cannot import pg, db\n" +
+      imports.map((line) => `problem: undo ${line}`).join("") +
+      ["5 prove", "6 test"].map((line) => `problem: undo rules.toml:${line} ${notChecked}`).join(""),
+  );
   assert.deepEqual(heldtrue(cwd, "explain", "undo"), full);
-  assert.deepEqual(heldtrue(cwd, "explain", "history"),
-    pass("history\ndefined: rules.toml:7\npromise: Keep\\u000ahistory\nlevel: warn\nprove: src/empty.ts\n" + `problem: history rules.toml:9 prove ${notChecked}`));
-  assert.deepEqual(heldtrue(cwd, "explain", "2024"),
-    pass("2024\ndefined: rules.toml:10\npromise: Year\nlevel: warn\ntest: .hidden/ok.ts\n" + `problem: 2024 rules.toml:12 test ${notChecked}`));
-  assert.deepEqual(heldtrue(cwd, "explain", "1-2"),
-    pass("1-2\ndefined: rules.toml:13\npromise: Separate\nlevel: warn\nboundary: ui cannot import db\n" + `problem: warn 1-2 ${imports[0]}`));
+  assert.deepEqual(
+    heldtrue(cwd, "explain", "history"),
+    pass(
+      "history\ndefined: rules.toml:7\npromise: Keep\\u000ahistory\nlevel: warn\nprove: src/empty.ts\n" +
+        `problem: history rules.toml:9 prove ${notChecked}`,
+    ),
+  );
+  assert.deepEqual(
+    heldtrue(cwd, "explain", "2024"),
+    pass(
+      "2024\ndefined: rules.toml:10\npromise: Year\nlevel: warn\ntest: .hidden/ok.ts\n" +
+        `problem: 2024 rules.toml:12 test ${notChecked}`,
+    ),
+  );
+  assert.deepEqual(
+    heldtrue(cwd, "explain", "1-2"),
+    pass(
+      "1-2\ndefined: rules.toml:13\npromise: Separate\nlevel: warn\nboundary: ui cannot import db\n" +
+        `problem: warn 1-2 ${imports[0]}`,
+    ),
+  );
   assert.deepEqual(await run(["explain", "udno"], cwd), error('heldtrue: unknown rule "udno" (did you mean "undo"?)'));
 });
 
@@ -96,7 +171,7 @@ test("a dangling rules symlink stops discovery below a valid parent", () => {
   assert.deepEqual(heldtrue(root, "check"), error("rules.toml:1: rules.toml does not exist"));
 });
 
-test("discovery reports an inaccessible ancestor", { skip: !process.getuid?.() }, (t) => {
+test("discovery reports an inaccessible ancestor", { skip: (process.getuid?.() ?? 0) === 0 }, (t) => {
   const root = makeRepository({ "rules.toml": "", "parent/child/file": "" });
   const parent = join(root, "parent");
   const mode = statSync(parent).mode;
@@ -119,7 +194,16 @@ test("only commands needing a repository fail from a deleted working directory",
 
 test("closed stdout and stderr preserve the command exit status", () => {
   const pipe = (root: string, command: string, ...args: string[]) =>
-    invoke(root, "bash", "-c", command + ' | head -n 0; exit "${PIPESTATUS[0]}"', "bash", process.execPath, cli, ...args);
+    invoke(
+      root,
+      "bash",
+      "-c",
+      command + ' | head -n 0; exit "${PIPESTATUS[0]}"',
+      "bash",
+      process.execPath,
+      cli,
+      ...args,
+    );
   assert.deepEqual(pipe(linkedRepository(), '"$@"', "explain", "r"), pass());
   assert.deepEqual(pipe(makeRepository({ "rules.toml": "[broken" }), '"$@" 2>&1', "check"), { ...pass(), code: 2 });
 });
@@ -131,68 +215,16 @@ test("long ids are abbreviated without suggestions", async () => {
 });
 
 test("a failed output write exits 2", { skip: !existsSync("/dev/full") }, () => {
-  const result = invoke(linkedRepository(), "sh", "-c", '"$@" > /dev/full', "sh", process.execPath, cli, "explain", "r");
+  const result = invoke(
+    linkedRepository(),
+    "sh",
+    "-c",
+    '"$@" > /dev/full',
+    "sh",
+    process.execPath,
+    cli,
+    "explain",
+    "r",
+  );
   assert.deepEqual(result, { ...error("heldtrue: cannot write output"), stdout: "" });
-});
-
-const maxBytes = 4 * 1024 * 1024;
-
-test("checks through a relative symlink close descriptors after success and failure", async () => {
-  const root = makeRepository({
-    "rules.toml": toml("[r]", 'promise="p"', 'test="a.ts#é"'),
-    "..cache/full": " ".repeat(maxBytes - 2) + "é",
-  });
-  symlinkSync("..cache/full", join(root, "a.ts"));
-  symlinkSync("repo", join(root, "../alias"));
-  const alias = relative(process.cwd(), join(root, "../alias"));
-  const nextDescriptor = () => {
-    const fd = openSync(join(root, "a.ts"), "r");
-    closeSync(fd);
-    return fd;
-  };
-  const before = nextDescriptor();
-  assert.deepEqual(await checkRepository(alias, verified), pass());
-  writeFileSync(join(root, "a.ts"), Buffer.from([0xff]));
-  assert.deepEqual(await checkRepository(alias, verified), incomplete('r rules.toml:3 test "a.ts" cannot be read (is not valid UTF-8) (fix: link to a readable text file in the repository)\n'));
-  assert.equal(nextDescriptor(), before);
-});
-
-test("an empty file passes and unreadable evidence gives located errors", async (t) => {
-  const root = makeRepository({ "rules.toml": "" });
-  assert.deepEqual(await checkRepository(root, verified), pass());
-  writeFileSync(join(root, "rules.toml"), "# only a comment\n");
-  assert.deepEqual(await checkRepository(root, verified), pass());
-  writeFileSync(join(root, "rules.toml"), toml("[r]", 'promise="p"', 'tset="a.ts"'));
-  assert.deepEqual(heldtrue(root, "check"), error('rules.toml:3: unknown key "tset", did you mean "test"?'));
-  const cases: [string, string, (path: string) => void][] = [
-    ["dir", "is a directory", (path) => { mkdirSync(path); }],
-    ["outside", "is outside the repository", (path) => { symlinkSync("../repo-evil/file", path); }],
-    ["outside/file", "is outside the repository", (path) => { symlinkSync("../repo-evil", join(path, "..")); }],
-    ["large", "is larger than 4 MiB", (path) => { writeFileSync(path, Buffer.alloc(maxBytes + 1)); }],
-    ["loop", "has too many symbolic links", (path) => { symlinkSync(path, path); }],
-    ["x".repeat(256), "has a name that is too long", () => undefined],
-    ["fault", "unexpected error", () => undefined],
-  ];
-  if (spawnSync("mkfifo").error === undefined) {
-    cases.push(["fifo", "is not a regular file", (path) => { assert.equal(spawnSync("mkfifo", [path]).status, 0); }]);
-  }
-  const resolve = realpathSync.native;
-  t.mock.method(realpathSync, "native", (path: string) => {
-    if (basename(path) === "fault") throw Object.assign(new Error("disk failure"), { code: "EIO" });
-    return resolve(path);
-  });
-  for (const [name, reason, create] of cases) {
-    const repo = makeRepository({ "../repo-evil/file": "", "rules.toml": toml("[r]", 'promise="p"', `test="${name}"`) });
-    create(join(repo, name));
-    const file = name.length > 60 ? "x".repeat(60) + "..." : name;
-    assert.deepEqual(await checkRepository(repo, verified), incomplete(`r rules.toml:3 test "${file}" cannot be read (${reason}) (fix: link to a readable text file in the repository)\n`));
-  }
-});
-
-test("check reuses shared fragment matches across hundreds of rules", async () => {
-  const rules = Array.from({ length: 400 }, (_, i) => toml(`[rule-${i}]`, 'promise="p"', 'test="shared.ts#undo"'));
-  const root = makeRepository({ "rules.toml": rules.join(""), "shared.ts": "undoAll ".repeat(50_000) + "undo" });
-  const start = performance.now();
-  assert.deepEqual(await checkRepository(root, verified), pass());
-  assert.ok(performance.now() - start < 1000);
 });

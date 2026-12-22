@@ -1,7 +1,7 @@
 import { escapeControls } from "./quote.ts";
 import type { Level } from "./rules.ts";
 
-export type Status = Level | "broken link" | "not checked";
+type Status = Level | "broken link" | "not checked";
 
 export interface Problem {
   readonly status: Status;
@@ -46,11 +46,10 @@ export function renderProblems(problems: readonly Problem[]): string {
 }
 
 export function sortProblems(problems: readonly Problem[]): readonly Problem[] {
-  return problems.toSorted(compareProblems)
-    .filter((problem, index, sorted) => {
-      const previous = sorted[index - 1];
-      return previous === undefined || compareProblems(previous, problem) !== 0;
-    });
+  return problems.toSorted(compareProblems).filter((problem, index, sorted) => {
+    const previous = sorted[index - 1];
+    return previous === undefined || compareProblems(previous, problem) !== 0;
+  });
 }
 
 export function renderProblem({ status, rule, file, line, message, fix }: Problem): string {
@@ -59,8 +58,14 @@ export function renderProblem({ status, rule, file, line, message, fix }: Proble
 }
 
 function compareProblems(a: Problem, b: Problem): number {
-  return BY_PRECEDENCE.indexOf(a.status) - BY_PRECEDENCE.indexOf(b.status) || compareText(a.file, b.file) || a.line - b.line || compareText(a.rule, b.rule)
-    || compareText(a.message, b.message) || compareText(a.fix, b.fix);
+  return (
+    BY_PRECEDENCE.indexOf(a.status) - BY_PRECEDENCE.indexOf(b.status) ||
+    compareText(a.file, b.file) ||
+    a.line - b.line ||
+    compareText(a.rule, b.rule) ||
+    compareText(a.message, b.message) ||
+    compareText(a.fix, b.fix)
+  );
 }
 
 function compareText(a: string, b: string): number {

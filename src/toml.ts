@@ -29,7 +29,7 @@ export interface TomlField extends KeyLocation {
 type TomlTable = Readonly<Record<string, unknown>>;
 
 const LOCATED_DEPTH = 3;
-const SEPARATORS = " \t\r\n\ufeff,";
+const SEPARATORS = " \t\r\n\uFEFF,";
 
 export function readToml(source: string): Result<readonly TomlField[]> {
   return mapValue(parseTable(source), (table) => locateFields(table, locateKeys(source)));
@@ -60,7 +60,7 @@ function describeParserFailure(cause: unknown): Result<never> {
 function locateFields(table: TomlTable, location: KeyLocation): readonly TomlField[] {
   return Object.entries(table)
     .map(([key, value]): TomlField => ({ ...(location.nested.get(key) ?? location), key, value }))
-    .sort((a, b) => a.offset - b.offset);
+    .toSorted((a, b) => a.offset - b.offset);
 }
 
 function locateKeys(validSource: string): KeyLocation {

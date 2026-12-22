@@ -15,22 +15,31 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && node node_modules/typescript/bin/tsc -p tsconfig.build.json",
-    "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test \"test/**/*.test.ts\"",
-    "lint": "eslint . --max-warnings 0",
-    "check:comments": "node scripts/no-comments.mjs",
-    "verify": "npm run typecheck && npm run lint && npm run check:comments && npm test"
+    "lint": "oxlint -c .oxlintrc.json --disable-nested-config --no-ignore=vcs,cli src test scripts",
+    "check:comments": "node scripts/no-comments.ts",
+    "check:format": "prettier --check --ignore-path .prettierignore .",
+    "check:unused": "knip --treat-config-hints-as-errors --no-suppressions",
+    "check:duplicates": "jscpd --config .jscpd.json --no-gitignore --fail-on-empty src test scripts",
+    "check:dependencies": "lockfile-lint --type npm --path package-lock.json --validate-https --allowed-hosts npm --validate-integrity-strict --validate-package-names && npm audit && npm audit signatures",
+    "check:security": "sh scripts/scan.sh secrets && sh scripts/scan.sh code && sh scripts/scan.sh workflows",
+    "check:guard": "node scripts/guard.ts",
+    "verify": "npm run typecheck && npm run lint && npm run check:comments && npm run check:format && npm run check:unused && npm run check:duplicates && npm run check:dependencies && npm test && npm run check:security"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
-    "@types/node": "^22.0.0",
-    "eslint": "10.17.0",
-    "typescript": "6.0.3",
-    "typescript-eslint": "8.77.0"
+    "@types/node": "22.20.8",
+    "jscpd": "5.4.4",
+    "knip": "6.57.0",
+    "lockfile-lint": "5.1.1",
+    "oxc-parser": "0.164.0",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "prettier": "3.10.3"
   },
   "dependencies": {
     "smol-toml": "1.9.1",
-    "typescript7": "npm:typescript@7.1.2"
+    "typescript": "7.1.2"
   }
 }

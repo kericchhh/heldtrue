@@ -21,6 +21,18 @@ export interface Findings {
   readonly failures: string;
 }
 
+interface Linked {
+  readonly rule: Rule;
+  readonly unchecked: Problem;
+}
+
+interface Production {
+  readonly root: string;
+  readonly kind: EvidenceKind;
+  readonly linked: readonly Linked[];
+  readonly produce: Producer | undefined;
+}
+
 export const defaultProducers: Producers = {
   boundary: async (context) => (await import("./boundary.ts")).checkBoundaries(context),
 };
@@ -39,39 +51,49 @@ export async function findProblems(root: string, rules: readonly Rule[], produce
   const problems: Problem[] = [];
   let failures = "";
   for (const kind of EVIDENCE_KINDS) {
-    const produce = producers[kind];
-    const linked: Rule[] = [];
-    const unchecked: Problem[] = [];
-    for (const rule of rules) {
-      const evidence = rule[kind];
-      if (evidence === undefined) continue;
-      const location = { rule: rule.id, file: RULES_FILE, line: evidence.line };
-      const broken = "file" in evidence ? checkLink(kind, evidence) : undefined;
-      if (broken !== undefined) {
-        problems.push({ status: "broken link", ...location, ...broken });
-      } else {
-        const fix = "verify it by hand; heldtrue cannot yet";
-        unchecked.push({ status: "not checked", ...location, message: `${kind} not checked`, fix });
-        linked.push(rule);
-      }
-    }
-    if (produce === undefined) {
-      for (const problem of unchecked) problems.push(problem);
-    } else if (linked.length > 0) {
-      const causes = new Set<string>();
-      const fail = (rule: Rule, cause: unknown) => {
-        for (const problem of unchecked) if (problem.rule === rule.id) problems.push(problem);
-        causes.add(producerMessage(cause));
-      };
-      try {
-        for (const finding of await produce({ root, rules: linked, fail })) problems.push(finding);
-      } catch (cause) {
-        for (const rule of linked) fail(rule, cause);
-      }
-      for (const message of causes) failures += error(`${kind} check failed: ${message}`).stderr;
-    }
+    const { broken, linked } = readEvidence(kind, rules, checkLink);
+    const produced = await produceProblems({ root, kind, linked, produce: producers[kind] });
+    for (const problem of [...broken, ...produced.problems]) problems.push(problem);
+    failures += produced.failures;
   }
   return { problems, failures };
+}
+
+function readEvidence(kind: EvidenceKind, rules: readonly Rule[], checkLink: ReturnType<typeof linkChecker>) {
+  const broken: Problem[] = [];
+  const linked: Linked[] = [];
+  for (const rule of rules) {
+    const evidence = rule[kind];
+    if (evidence === undefined) continue;
+    const location = { rule: rule.id, file: RULES_FILE, line: evidence.line };
+    const problem = "file" in evidence ? checkLink(kind, evidence) : undefined;
+    if (problem === undefined) {
+      const fix = "verify it by hand; heldtrue cannot yet";
+      linked.push({ rule, unchecked: { status: "not checked", ...location, message: `${kind} not checked`, fix } });
+    } else {
+      broken.push({ status: "broken link", ...location, ...problem });
+    }
+  }
+  return { broken, linked };
+}
+
+async function produceProblems({ root, kind, linked, produce }: Production): Promise<Findings> {
+  if (produce === undefined) return { problems: linked.map(({ unchecked }) => unchecked), failures: "" };
+  if (linked.length === 0) return { problems: [], failures: "" };
+  const problems: Problem[] = [];
+  const causes = new Set<string>();
+  const rules = linked.map(({ rule }) => rule);
+  const fail = (failed: Rule, cause: unknown) => {
+    for (const { rule, unchecked } of linked) if (rule.id === failed.id) problems.push(unchecked);
+    causes.add(producerMessage(cause));
+  };
+  try {
+    for (const finding of await produce({ root, rules, fail })) problems.push(finding);
+  } catch (cause) {
+    for (const rule of rules) fail(rule, cause);
+  }
+  const failures = Array.from(causes, (message) => error(`${kind} check failed: ${message}`).stderr);
+  return { problems, failures: failures.join("") };
 }
 
 function producerMessage(cause: unknown): string {

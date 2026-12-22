@@ -10,16 +10,16 @@ export function quote(text: string): string {
 }
 
 export function quoteInFull(text: string): string {
-  return `"${text.replace(/["\\]/g, "\\$&")}"`;
+  return `"${text.replaceAll(/["\\]/gu, "\\$&")}"`;
 }
 
 export function escapeControls(text: string): string {
-  return text.replace(UNPRINTABLE, escapeUnits);
+  return text.replaceAll(UNPRINTABLE, escapeUnits);
 }
 
 function escapeUnits(character: string): string {
   return character
     .split("")
-    .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+    .map((unit) => `\\u${(unit.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`)
     .join("");
 }

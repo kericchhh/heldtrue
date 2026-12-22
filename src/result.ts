@@ -3,9 +3,7 @@ export interface SourceError {
   readonly message: string;
 }
 
-export type Result<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: SourceError };
+export type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: SourceError };
 
 export function succeed<T>(value: T): Result<T> {
   return { ok: true, value };

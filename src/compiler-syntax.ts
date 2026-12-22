@@ -1,0 +1,73 @@
+import {
+  canHaveModifiers,
+  isAsExpression,
+  isBindingElement,
+  isIdentifier,
+  isNonNullExpression,
+  isNumericLiteral,
+  isParenthesizedExpression,
+  isPropertyAccessExpression,
+  isSatisfiesExpression,
+  isStringLiteralLikeNode,
+  isTypeAssertion,
+  isVariableStatement,
+  SyntaxKind,
+} from "typescript/ast";
+import type { AccessExpression, BindingName, Node, SourceFile } from "typescript/ast";
+
+export function descendants(root: Node): readonly Node[] {
+  const nodes = [root];
+  for (const node of nodes) {
+    node.forEachChild((child) => {
+      nodes.push(child);
+    });
+  }
+  return nodes;
+}
+
+export function lineOf(source: SourceFile, node: Node): number {
+  return source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+}
+
+export function isNamed(node: Node, name: string): boolean {
+  return isIdentifier(node) && node.text === name;
+}
+
+export function nameText(node: Node | undefined): string | undefined {
+  return node && (isIdentifier(node) || isStringLiteralLikeNode(node)) ? node.text : undefined;
+}
+
+export function accessedName(node: AccessExpression): string | undefined {
+  if (isPropertyAccessExpression(node)) return node.name.text;
+  const { argumentExpression } = node;
+  return isStringLiteralLikeNode(argumentExpression) || isNumericLiteral(argumentExpression)
+    ? argumentExpression.text
+    : undefined;
+}
+
+export function isWrapper(node: Node) {
+  return (
+    isParenthesizedExpression(node) ||
+    isAsExpression(node) ||
+    isNonNullExpression(node) ||
+    isSatisfiesExpression(node) ||
+    isTypeAssertion(node)
+  );
+}
+
+export function boundNames(name: BindingName): readonly string[] {
+  if (isIdentifier(name)) return [name.text];
+  return name.elements.flatMap((element) =>
+    isBindingElement(element) && element.name !== undefined ? boundNames(element.name) : [],
+  );
+}
+
+export function declaredExports(statement: Node): readonly string[] {
+  if (!canHaveModifiers(statement)) return [];
+  const has = (kind: SyntaxKind) => statement.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
+  if (!has(SyntaxKind.ExportKeyword)) return [];
+  if (has(SyntaxKind.DefaultKeyword)) return ["default"];
+  if (isVariableStatement(statement))
+    return statement.declarationList.declarations.flatMap(({ name }) => boundNames(name));
+  return "name" in statement && isIdentifier(statement.name) ? [statement.name.text] : [];
+}
