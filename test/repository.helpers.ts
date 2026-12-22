@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after } from "node:test";
-import type { Producer, Producers } from "../src/check.ts";
+import type { Producer, Producers } from "../src/evidence.ts";
 
 const base = mkdtempSync(join(tmpdir(), "heldtrue-"));
 after(() => {

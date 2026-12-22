@@ -3,8 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { checkRepository } from "../src/check.ts";
-import { createTestProducer } from "../src/linked-evidence.ts";
+import { checkRepository } from "../src/commands/check.ts";
+import { createTestProducer } from "../src/linked-tests/evidence.ts";
 import { describeRunners, evidence, manifest, passing, rerun, runnerRepository } from "./linked-tests.helpers.ts";
 import { incomplete } from "./repository.helpers.ts";
 

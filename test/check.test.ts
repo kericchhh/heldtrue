@@ -15,8 +15,8 @@ import {
   toml,
   verified,
 } from "./repository.helpers.ts";
-import { checkRepository } from "../src/check.ts";
-import { run } from "../src/run.ts";
+import { checkRepository } from "../src/commands/check.ts";
+import { run } from "../src/commands/run.ts";
 
 const notChecked = "not checked (fix: verify it by hand; heldtrue cannot yet)\n";
 const noRunner = "has no supported runner (fix: add vitest 5 or jest 30 to package.json)\n";

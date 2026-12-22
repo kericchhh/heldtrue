@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatRuleError, parseRules } from "../src/rules.ts";
+import { formatRuleError, parseRules } from "../src/rules/rules.ts";
 
 test("rules report the first invalid field at its source line", () => {
   const cases: [string, number, RegExp][] = [
