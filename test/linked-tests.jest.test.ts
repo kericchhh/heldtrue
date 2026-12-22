@@ -44,6 +44,37 @@ test("jest loads ES modules only for packages whose test script allows them and 
   );
 });
 
+test("a late rejection jest itself never reports is not checked", () => {
+  const reject = `const later = (turns, run) => setTimeout(() => (turns > 1 ? later(turns - 1, run) : run()), 0);
+const reject = () => later(3, () => void Promise.reject(new Error("detail")));
+`;
+  const bodies = { owned: 'test("fine", reject);\n', hooked: 'afterAll(reject);\ntest("fine", () => {});\n' };
+  const names = Object.keys(bodies);
+  const root = runnerRepository("jest", {
+    "rules.toml": names.map((name) => evidence(name, "block", `packages/${name}/a.test.js`)).join(""),
+    ...Object.fromEntries(names.map((name) => [`packages/${name}/package.json`, "{}"])),
+    ...Object.fromEntries(
+      names.map((name) => [
+        `packages/${name}/jest.config.js`,
+        "module.exports = { waitForUnhandledRejections: true };\n",
+      ]),
+    ),
+    ...Object.fromEntries(Object.entries(bodies).map(([name, body]) => [`packages/${name}/a.test.js`, reject + body])),
+  });
+  assert.deepEqual(
+    heldtrueWithRunner(root, "check"),
+    incomplete(
+      names
+        .map(
+          (name, index) =>
+            `${name} rules.toml:${4 * (index + 1)} test "packages/${name}/a.test.js" not checked: ` +
+            `jest reported an error (fix: cd packages/${name} && npx jest --runTestsByPath a.test.js)\n`,
+        )
+        .join(""),
+    ),
+  );
+});
+
 test("a jest run that passes its tests but ends abnormally is not checked", () => {
   const endings = {
     late: 'setTimeout(() => { throw new Error("detail"); }, 0);',
