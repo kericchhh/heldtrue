@@ -46,6 +46,7 @@ export async function runFiles(files: readonly string[]): Promise<readonly Modul
   if (unhandledErrors.length > 0) throw new Error("stray error");
   if (testModules.some((testModule) => !testModule.ok())) process.exitCode = 0;
   await vitest.close();
+  if (vitest.state.getUnhandledErrors().length > 0) throw new Error("stray error");
   const reports = testModules
     .toSorted((a, b) => compareText(a.project.name, b.project.name))
     .map((testModule) => reportModule(testModule, linked.get(testModule.moduleId) ?? ""));

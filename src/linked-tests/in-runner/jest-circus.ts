@@ -7,6 +7,7 @@ interface Test {
   readonly status?: "skip" | "todo" | "done" | null;
   readonly failing: boolean;
   readonly errors: readonly unknown[];
+  readonly unhandledRejectionErrorByPromise?: ReadonlyMap<unknown, unknown>;
 }
 
 interface Block {
@@ -15,11 +16,13 @@ interface Block {
   readonly parent?: Block;
   readonly mode?: string;
   readonly children: readonly (Block | Test)[];
+  readonly hooks?: readonly object[];
 }
 
 interface State {
   readonly rootDescribeBlock: Block;
   readonly unhandledErrors: readonly unknown[];
+  readonly unhandledRejectionErrorByPromiseByHook?: WeakMap<object, ReadonlyMap<unknown, unknown>>;
 }
 
 interface Expect {
@@ -125,9 +128,25 @@ function listen(environment: Environment): () => Pick<CircusRun, "tests" | "hasS
   };
   return () => ({
     tests: latest?.rootDescribeBlock.children.flatMap((entry) => report(entry, [], seen)) ?? [],
-    hasStrayError:
-      latest?.unhandledErrors.some((error) => !seen.errors.has(Array.isArray(error) ? error[0] : error)) ?? true,
+    hasStrayError: latest === undefined || hasStrayError(latest, seen),
   });
+}
+
+function hasStrayError(state: State, { errors }: Seen): boolean {
+  const isStray = (error: unknown) => !errors.has(Array.isArray(error) ? error[0] : error);
+  return state.unhandledErrors.some(isStray) || hasPendingRejection(state, state.rootDescribeBlock);
+}
+
+function hasPendingRejection(state: State, block: Block): boolean {
+  const byHook = state.unhandledRejectionErrorByPromiseByHook;
+  return (
+    (block.hooks ?? []).some((hook) => (byHook?.get(hook)?.size ?? 0) > 0) ||
+    block.children.some((child) =>
+      child.type === "test"
+        ? (child.unhandledRejectionErrorByPromise?.size ?? 0) > 0
+        : hasPendingRejection(state, child),
+    )
+  );
 }
 
 function record(event: TestEvent, seen: Seen): void {
