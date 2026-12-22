@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import type { Stats } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { RepositoryFiles } from "./links.ts";
 import { ReadError } from "./read-error.ts";
 
@@ -19,6 +19,19 @@ export function diskFiles(root: string): RepositoryFiles {
       }
     },
   };
+}
+
+export function isFile(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+export function locateFile(realRoot: string, path: string): string | undefined {
+  try {
+    const target = realpathSync.native(resolve(realRoot, path));
+    return isInside(realRoot, target) && statSync(target).isFile() ? relative(realRoot, target).split(sep).join("/") : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function readInside(realRoot: string, path: string): string {
@@ -46,7 +59,7 @@ function readBytes(descriptor: number): Uint8Array {
   return buffer.subarray(0, length);
 }
 
-function isInside(directory: string, target: string): boolean {
+export function isInside(directory: string, target: string): boolean {
   const path = relative(directory, target);
   return !isAbsolute(path) && path.split(sep)[0] !== "..";
 }

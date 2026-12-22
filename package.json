@@ -15,8 +15,8 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && node node_modules/typescript/bin/tsc -p tsconfig.build.json",
+    "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
     "test": "npm run build && node --test \"test/**/*.test.ts\"",
     "lint": "eslint . --max-warnings 0",
     "check:comments": "node scripts/no-comments.mjs",
@@ -30,6 +30,7 @@
     "typescript-eslint": "8.77.0"
   },
   "dependencies": {
-    "smol-toml": "1.9.1"
+    "smol-toml": "1.9.1",
+    "typescript7": "npm:typescript@7.1.2"
   }
 }

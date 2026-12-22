@@ -11,6 +11,7 @@ import { error, type CommandOutcome } from "./outcome.ts";
 export type Producer = (context: {
   readonly rules: readonly Rule[];
   readonly root: string;
+  readonly fail: (rule: Rule, cause: unknown) => void;
 }) => Promise<readonly Problem[]>;
 
 export type Producers = Readonly<Partial<Record<EvidenceKind, Producer>>>;
@@ -20,7 +21,9 @@ export interface Findings {
   readonly failures: string;
 }
 
-export const defaultProducers: Producers = {};
+export const defaultProducers: Producers = {
+  boundary: async (context) => (await import("./boundary.ts")).checkBoundaries(context),
+};
 
 export async function checkRepository(root: string, producers: Producers): Promise<CommandOutcome> {
   const rules = loadRules(root);
@@ -55,12 +58,17 @@ export async function findProblems(root: string, rules: readonly Rule[], produce
     if (produce === undefined) {
       for (const problem of unchecked) problems.push(problem);
     } else if (linked.length > 0) {
+      const causes = new Set<string>();
+      const fail = (rule: Rule, cause: unknown) => {
+        for (const problem of unchecked) if (problem.rule === rule.id) problems.push(problem);
+        causes.add(producerMessage(cause));
+      };
       try {
-        for (const finding of await produce({ root, rules: linked })) problems.push(finding);
+        for (const finding of await produce({ root, rules: linked, fail })) problems.push(finding);
       } catch (cause) {
-        for (const problem of unchecked) problems.push(problem);
-        failures += error(`${kind} check failed: ${producerMessage(cause)}`).stderr;
+        for (const rule of linked) fail(rule, cause);
       }
+      for (const message of causes) failures += error(`${kind} check failed: ${message}`).stderr;
     }
   }
   return { problems, failures };

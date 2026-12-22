@@ -3,25 +3,12 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { test } from "node:test";
-import { error, incomplete, linkedRepository, makeRepository, pass, verified } from "./repository.helpers.ts";
+import { blocked, cli, error, heldtrue, incomplete, invoke, linkedRepository, makeRepository, pass, toml, verified } from "./repository.helpers.ts";
 import { checkRepository } from "../src/check.ts";
 import { run } from "../src/run.ts";
 
-const toml = (...lines: string[]) => lines.join("\n") + "\n";
-
 const notChecked = "not checked (fix: verify it by hand; heldtrue cannot yet)\n";
-const cli = join(import.meta.dirname, "../dist/cli.js");
 const usage = "usage: heldtrue <command>\n\n  check\n  explain <rule>\n";
-
-function invoke(cwd: string, command: string, ...args: string[]) {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8", timeout: 5000 });
-  assert.ifError(result.error);
-  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
-}
-
-function heldtrue(cwd: string, ...args: string[]) {
-  return invoke(cwd, process.execPath, cli, ...args);
-}
 
 test("help and argument errors work outside a repository", async () => {
   const cwd = makeRepository({});
@@ -78,22 +65,28 @@ test("nested commands use the nearest rules file and explain only the requested 
     "src/empty.ts": "",
     "src/history.ts": "function undo() {}",
     "src/tests/history.ts": "function restores() {}",
+    "db/client.ts": "export {};",
+    "ui/view.ts": toml('import "../db/client.ts";', 'import "pg";'),
   });
   const cwd = join(root, "src/tests");
-  assert.deepEqual(heldtrue(cwd, "check"), incomplete([
-    "undo rules.toml:4 boundary", "undo rules.toml:5 prove", "undo rules.toml:6 test",
-    "history rules.toml:9 prove", "2024 rules.toml:12 test", "1-2 rules.toml:15 boundary",
-  ].map((line) => `${line} ${notChecked}`).join("")));
+  const imports = [
+    'ui/view.ts:1 imports "db/client.ts" (fix: remove this import)\n',
+    'ui/view.ts:2 imports "pg" (fix: remove this import)\n',
+  ] as const;
+  assert.deepEqual(heldtrue(cwd, "check"), blocked(imports.map((line) => `undo ${line}`).join("") + [
+    "undo rules.toml:5 prove", "undo rules.toml:6 test", "history rules.toml:9 prove", "2024 rules.toml:12 test",
+  ].map((line) => `${line} ${notChecked}`).join("") + `warn 1-2 ${imports[0]}`));
   const full = pass("undo\ndefined: rules.toml:1\npromise: Restore state\nlevel: block\ntest: src/tests/history.ts#restores\n" +
     "prove: src/history.ts#undo\nboundary: ui cannot import pg, db\n" +
-    ["4 boundary", "5 prove", "6 test"].map((line) => `problem: undo rules.toml:${line} ${notChecked}`).join(""));
+    imports.map((line) => `problem: undo ${line}`).join("") +
+    ["5 prove", "6 test"].map((line) => `problem: undo rules.toml:${line} ${notChecked}`).join(""));
   assert.deepEqual(heldtrue(cwd, "explain", "undo"), full);
   assert.deepEqual(heldtrue(cwd, "explain", "history"),
     pass("history\ndefined: rules.toml:7\npromise: Keep\\u000ahistory\nlevel: warn\nprove: src/empty.ts\n" + `problem: history rules.toml:9 prove ${notChecked}`));
   assert.deepEqual(heldtrue(cwd, "explain", "2024"),
     pass("2024\ndefined: rules.toml:10\npromise: Year\nlevel: warn\ntest: .hidden/ok.ts\n" + `problem: 2024 rules.toml:12 test ${notChecked}`));
   assert.deepEqual(heldtrue(cwd, "explain", "1-2"),
-    pass("1-2\ndefined: rules.toml:13\npromise: Separate\nlevel: warn\nboundary: ui cannot import db\n" + `problem: 1-2 rules.toml:15 boundary ${notChecked}`));
+    pass("1-2\ndefined: rules.toml:13\npromise: Separate\nlevel: warn\nboundary: ui cannot import db\n" + `problem: warn 1-2 ${imports[0]}`));
   assert.deepEqual(await run(["explain", "udno"], cwd), error('heldtrue: unknown rule "udno" (did you mean "undo"?)'));
 });
 

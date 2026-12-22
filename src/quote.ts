@@ -6,7 +6,11 @@ export function abbreviate(text: string): string {
 }
 
 export function quote(text: string): string {
-  return `"${escapeControls(abbreviate(text).replace(/["\\]/g, "\\$&"))}"`;
+  return escapeControls(quoteInFull(abbreviate(text)));
+}
+
+export function quoteInFull(text: string): string {
+  return `"${text.replace(/["\\]/g, "\\$&")}"`;
 }
 
 export function escapeControls(text: string): string {
