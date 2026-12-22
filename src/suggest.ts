@@ -2,6 +2,7 @@ const MAX_TYPO_EDITS = 2;
 
 export function suggestKey(typo: string, knownKeys: readonly string[]): string | undefined {
   const [closest] = knownKeys
+    .filter((key) => Math.abs(key.length - typo.length) <= MAX_TYPO_EDITS)
     .map((key) => ({ key, edits: editDistance(typo, key) }))
     .filter(({ edits }) => edits <= MAX_TYPO_EDITS)
     .sort((a, b) => a.edits - b.edits);

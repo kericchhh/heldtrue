@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, stat
 import type { Stats } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { RepositoryFiles } from "./links.ts";
+import { ReadError } from "./read-error.ts";
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 
@@ -13,8 +14,8 @@ export function diskFiles(root: string): RepositoryFiles {
         realRoot ??= realpathSync.native(root);
         return readInside(realRoot, path);
       } catch (cause) {
-        if (isMissing(cause)) return undefined;
-        throw cause;
+        throwUnlessMissing(cause);
+        return undefined;
       }
     },
   };
@@ -22,7 +23,7 @@ export function diskFiles(root: string): RepositoryFiles {
 
 function readInside(realRoot: string, path: string): string {
   const target = realpathSync.native(join(realRoot, path));
-  if (!isInside(realRoot, target)) throw new Error("path leads outside the repository");
+  if (!isInside(realRoot, target)) throw new ReadError("is outside the repository");
   requireRegularFile(statSync(target));
   const descriptor = openSync(target, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
@@ -41,7 +42,7 @@ function readBytes(descriptor: number): Uint8Array {
     count = readSync(descriptor, buffer, length, buffer.length - length, null);
     length += count;
   } while (count > 0 && length < buffer.length);
-  if (length > MAX_FILE_BYTES) throw new Error(`file is larger than ${MAX_FILE_BYTES} bytes`);
+  if (length > MAX_FILE_BYTES) throw new ReadError("is larger than 4 MiB");
   return buffer.subarray(0, length);
 }
 
@@ -51,9 +52,28 @@ function isInside(directory: string, target: string): boolean {
 }
 
 function requireRegularFile(stats: Stats): void {
-  if (!stats.isFile()) throw new Error("path is not a regular file");
+  if (stats.isDirectory()) throw new ReadError("is a directory");
+  if (!stats.isFile()) throw new ReadError("is not a regular file");
 }
 
-function isMissing(cause: unknown): boolean {
-  return cause instanceof Error && "code" in cause && (cause.code === "ENOENT" || cause.code === "ENOTDIR");
+function throwUnlessMissing(cause: unknown): void {
+  if (!(cause instanceof Error && "code" in cause)) throw cause;
+  switch (cause.code) {
+    case "ENOENT":
+    case "ENOTDIR":
+      return;
+    case "ENAMETOOLONG":
+      throw new ReadError("has a name that is too long");
+    case "EISDIR":
+      throw new ReadError("is a directory");
+    case "ELOOP":
+      throw new ReadError("has too many symbolic links");
+    case "EACCES":
+    case "EPERM":
+      throw new ReadError("is not permitted to be read");
+    case "ERR_ENCODING_INVALID_ENCODED_DATA":
+      throw new ReadError("is not valid UTF-8");
+    default:
+      throw cause;
+  }
 }

@@ -1,45 +1,52 @@
 import { quote } from "./quote.ts";
-import { fail, succeed } from "./result.ts";
-import type { Result } from "./result.ts";
-import type { Link, Rule } from "./rules.ts";
+import { describeReadFailure } from "./read-error.ts";
+import type { Link } from "./rules.ts";
 
 export interface RepositoryFiles {
   readonly read: (path: string) => string | undefined;
 }
 
-const LINK_KEYS = ["test", "prove"] as const;
+export interface LinkProblem {
+  readonly message: string;
+  readonly fix: string;
+}
+
+interface CachedFile {
+  readonly content: string;
+  readonly fragments: Map<string, boolean>;
+}
+
 const STARTS_WITH_IDENTIFIER = /^[\p{ID_Continue}$]/u;
 const MAX_CHARACTER_UNITS = 2;
 
-export function checkLinks(rules: readonly Rule[], files: RepositoryFiles): Result<readonly Rule[]> {
-  const contents = new Map<string, string>();
-  for (const rule of rules) {
-    for (const key of LINK_KEYS) {
-      const link = rule[key];
-      if (link === undefined) continue;
-      const problem = findProblem(link, files, contents);
-      if (problem !== undefined) return fail(link.line, `${key} ${quote(link.file)} ${problem}`);
+export function linkChecker(files: RepositoryFiles): (key: string, link: Link) => LinkProblem | undefined {
+  const contents = new Map<string, CachedFile | LinkProblem>();
+  return (key, { file, fragment }) => {
+    let cached = contents.get(file);
+    if (cached === undefined) {
+      cached = readLinked(file, files);
+      contents.set(file, cached);
     }
-  }
-  return succeed(rules);
+    const problem = "content" in cached ? findMissingFragment(cached, fragment) : cached;
+    return problem && { ...problem, message: `${key} ${quote(file)} ${problem.message}` };
+  };
 }
 
-function findProblem(
-  { file, fragment }: Link,
-  files: RepositoryFiles,
-  contents: Map<string, string>,
-): string | undefined {
-  let content = contents.get(file);
-  if (content === undefined) {
-    try {
-      content = files.read(file);
-    } catch {
-      return "cannot be read";
-    }
-    if (content === undefined) return "does not exist";
-    contents.set(file, content);
+function readLinked(file: string, files: RepositoryFiles): CachedFile | LinkProblem {
+  try {
+    const content = files.read(file);
+    if (content !== undefined) return { content, fragments: new Map() };
+    return { message: "does not exist", fix: "create the file or correct the link" };
+  } catch (cause) {
+    return { message: describeReadFailure(cause), fix: "link to a readable text file in the repository" };
   }
-  return fragment === undefined || hasFragment(content, fragment) ? undefined : `has no ${quote(fragment)}`;
+}
+
+function findMissingFragment({ content, fragments }: CachedFile, fragment?: string): LinkProblem | undefined {
+  if (fragment === undefined) return undefined;
+  const found = fragments.get(fragment) ?? hasFragment(content, fragment);
+  fragments.set(fragment, found);
+  return found ? undefined : { message: `has no ${quote(fragment)}`, fix: "add it to the file or correct the link" };
 }
 
 function hasFragment(content: string, fragment: string): boolean {

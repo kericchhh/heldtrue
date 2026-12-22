@@ -1,5 +1,5 @@
 import { win32 } from "node:path";
-import { quote } from "./quote.ts";
+import { abbreviate, quote } from "./quote.ts";
 import { fail, mapValue, succeed } from "./result.ts";
 import type { Result, SourceError } from "./result.ts";
 import { suggestKey } from "./suggest.ts";
@@ -7,6 +7,9 @@ import { readToml, tableFields } from "./toml.ts";
 import type { TomlField } from "./toml.ts";
 
 export type Level = "warn" | "block";
+
+export const EVIDENCE_KINDS = ["test", "prove", "boundary"] as const;
+export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
 export interface Link {
   readonly file: string;
@@ -17,6 +20,7 @@ export interface Link {
 export interface Boundary {
   readonly from: string;
   readonly cannotImport: readonly string[];
+  readonly line: number;
 }
 
 export interface Rule {
@@ -30,10 +34,10 @@ export interface Rule {
 }
 
 type RuleDraft = Partial<Omit<Rule, "id" | "line">>;
-type BoundaryDraft = Partial<Boundary>;
+type BoundaryDraft = Partial<Omit<Boundary, "line">>;
 type FieldReader<Draft, Key> = (draft: Draft, key: Key, field: TomlField) => Result<Draft>;
 
-const RULE_KEYS = ["promise", "level", "test", "prove", "boundary"] as const;
+const RULE_KEYS = ["promise", "level", ...EVIDENCE_KINDS] as const;
 const BOUNDARY_KEYS = ["from", "cannot-import"] as const;
 const DEFAULT_LEVEL: Level = "warn";
 const DOT_SEGMENT_OR_TRAILING_SLASH = /(^|[\\/])\.\.?([\\/]|$)|[\\/]$/;
@@ -64,16 +68,19 @@ function readRule(field: TomlField): Result<Rule> {
     return fail(line, `rule id ${quote(id)} must be kebab-case, like "undo-restores-state"`);
   }
   const fields = tableFields(field);
-  if (fields === undefined) return fail(line, `"${id}" must be a rule table, written as [${id}]`);
+  if (fields === undefined) {
+    const name = abbreviate(id);
+    return fail(line, `"${name}" must be a rule table, written as [${name}]`);
+  }
   const draft = readFields(fields, RULE_KEYS, {}, readRuleField);
   return draft.ok ? completeRule(id, line, draft.value) : draft;
 }
 
 function completeRule(id: string, line: number, draft: RuleDraft): Result<Rule> {
   const { promise, level = DEFAULT_LEVEL, ...evidence } = draft;
-  if (promise === undefined) return fail(line, `rule "${id}" is missing "promise"`);
+  if (promise === undefined) return fail(line, `rule ${quote(id)} is missing "promise"`);
   if (Object.keys(evidence).length === 0) {
-    return fail(line, `rule "${id}" has no evidence: add "test", "prove" or "boundary"`);
+    return fail(line, `rule ${quote(id)} has no evidence: add "test", "prove" or "boundary"`);
   }
   return succeed({ id, line, promise, level, ...evidence });
 }
@@ -103,7 +110,7 @@ function readBoundary(field: TomlField): Result<Boundary> {
   const { from, cannotImport } = draft.value;
   if (from === undefined) return fail(field.line, '"boundary" is missing "from"');
   if (cannotImport === undefined) return fail(field.line, '"boundary" is missing "cannot-import"');
-  return succeed({ from, cannotImport });
+  return succeed({ from, cannotImport, line: field.line });
 }
 
 function readBoundaryField(draft: BoundaryDraft, key: BoundaryKey, field: TomlField): Result<BoundaryDraft> {
@@ -145,6 +152,9 @@ function readLevel({ line, value }: TomlField): Result<Level> {
 }
 
 function readLink({ key, line, value }: TomlField): Result<Link> {
+  if (typeof value === "string" && /\p{Cc}/u.test(value)) {
+    return fail(line, `"${key}" must not contain control characters`);
+  }
   const link = typeof value === "string" ? parseLink(value, line) : undefined;
   return link === undefined
     ? fail(
