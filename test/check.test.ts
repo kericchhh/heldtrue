@@ -19,6 +19,7 @@ import { checkRepository } from "../src/check.ts";
 import { run } from "../src/run.ts";
 
 const notChecked = "not checked (fix: verify it by hand; heldtrue cannot yet)\n";
+const noRunner = "has no supported runner (fix: add vitest 5 to package.json)\n";
 const usage = "usage: heldtrue <command>\n\n  check\n  explain <rule>\n";
 
 test("help and argument errors work outside a repository", async () => {
@@ -53,7 +54,7 @@ test("check reports every broken link and explain works beside them", () => {
     'a rules.toml:9 test "gone.ts" does not exist (fix: create the file or correct the link)\n',
     'a rules.toml:10 prove "a.ts/b" does not exist (fix: create the file or correct the link)\n',
   ];
-  const unchecked = `z rules.toml:3 test ${notChecked}`;
+  const unchecked = `z rules.toml:3 test "a.ts" ${noRunner}`;
   assert.deepEqual(heldtrue(root, "check"), incomplete(redo + gone.join("") + unchecked));
   assert.deepEqual(
     heldtrue(root, "explain", "a"),
@@ -80,14 +81,16 @@ test("fragments match literally at Unicode identifier boundaries", async () => {
     ["undo", "𝒳undo undo𝒳 undo\u0301 $undo", false],
   ] as const) {
     const root = makeRepository({
-      "rules.toml": toml("[r]", 'promise = "p"', `test = "a.ts#${fragment}"`),
+      "rules.toml": toml("[r]", 'promise = "p"', `prove = "a.ts#${fragment}"`),
       "a.ts": content,
     });
     assert.deepEqual(
       await checkRepository(root, verified),
       found
         ? pass()
-        : incomplete(`r rules.toml:3 test "a.ts" has no "${fragment}" (fix: add it to the file or correct the link)\n`),
+        : incomplete(
+            `r rules.toml:3 prove "a.ts" has no "${fragment}" (fix: add it to the file or correct the link)\n`,
+          ),
     );
   }
 });
@@ -128,9 +131,10 @@ test("nested commands use the nearest rules file and explain only the requested 
     heldtrue(cwd, "check"),
     blocked(
       imports.map((line) => `undo ${line}`).join("") +
-        ["undo rules.toml:5 prove", "undo rules.toml:6 test", "history rules.toml:9 prove", "2024 rules.toml:12 test"]
-          .map((line) => `${line} ${notChecked}`)
-          .join("") +
+        `undo rules.toml:5 prove ${notChecked}` +
+        `undo rules.toml:6 test "src/tests/history.ts" ${noRunner}` +
+        `history rules.toml:9 prove ${notChecked}` +
+        `2024 rules.toml:12 test ".hidden/ok.ts" ${noRunner}` +
         `warn 1-2 ${imports[0]}`,
     ),
   );
@@ -138,7 +142,8 @@ test("nested commands use the nearest rules file and explain only the requested 
     "undo\ndefined: rules.toml:1\npromise: Restore state\nlevel: block\ntest: src/tests/history.ts#restores\n" +
       "prove: src/history.ts#undo\nboundary: ui cannot import pg, db\n" +
       imports.map((line) => `problem: undo ${line}`).join("") +
-      ["5 prove", "6 test"].map((line) => `problem: undo rules.toml:${line} ${notChecked}`).join(""),
+      `problem: undo rules.toml:5 prove ${notChecked}` +
+      `problem: undo rules.toml:6 test "src/tests/history.ts" ${noRunner}`,
   );
   assert.deepEqual(heldtrue(cwd, "explain", "undo"), full);
   assert.deepEqual(
@@ -152,7 +157,7 @@ test("nested commands use the nearest rules file and explain only the requested 
     heldtrue(cwd, "explain", "2024"),
     pass(
       "2024\ndefined: rules.toml:10\npromise: Year\nlevel: warn\ntest: .hidden/ok.ts\n" +
-        `problem: 2024 rules.toml:12 test ${notChecked}`,
+        `problem: 2024 rules.toml:12 test ".hidden/ok.ts" ${noRunner}`,
     ),
   );
   assert.deepEqual(
