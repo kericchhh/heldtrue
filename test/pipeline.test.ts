@@ -86,7 +86,7 @@ test("check awaits producers in order and keeps earlier findings on rejection", 
 
 test("a broken link exits 2 and a blocker exits 1 whatever else is not checked", async () => {
   const root = makeRepository({
-    "rules.toml": '[a]\npromise = "p"\ntest = "gone.ts"\n[r]\npromise = "p"\ntest = "a.ts"\n[r.boundary]\nfrom = "a"\ncannot-import = ["b"]\n',
+    "rules.toml": '[a]\npromise = "p"\ntest = "gone.ts"\n[r]\npromise = "p"\ntest = "a.ts"\n[r.boundary]\nfrom = "a.ts"\ncannot-import = ["b"]\n',
     "a.ts": "",
   });
   const block: Producer = ({ rules }) => {

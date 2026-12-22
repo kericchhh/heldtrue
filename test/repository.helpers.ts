@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -19,6 +21,20 @@ export function makeRepository(files: Readonly<Record<string, string>>): string 
   return root;
 }
 
+export const toml = (...lines: string[]) => lines.join("\n") + "\n";
+
+export const cli = join(import.meta.dirname, "../dist/cli.js");
+
+export function invoke(cwd: string, command: string, ...args: string[]) {
+  const result = spawnSync(command, args, { cwd, encoding: "utf8", timeout: 5000 });
+  assert.ifError(result.error);
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+export function heldtrue(cwd: string, ...args: string[]) {
+  return invoke(cwd, process.execPath, cli, ...args);
+}
+
 export function linkedRepository() {
   return makeRepository({
     "rules.toml": '[r]\npromise = "p"\ntest = "a.ts#undo"\nprove = "a.ts"\n',
@@ -30,5 +46,6 @@ const verify: Producer = () => Promise.resolve([]);
 export const verified: Producers = { test: verify, prove: verify, boundary: verify };
 
 export const pass = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+export const blocked = (stdout: string) => ({ ...pass(stdout), code: 1 });
 export const incomplete = (stdout: string) => ({ ...pass(stdout), code: 2 });
 export const error = (message: string) => ({ code: 2, stdout: "", stderr: message + "\n" });
