@@ -51,6 +51,6 @@ export function readManifest(path: string): readonly Manifest[] {
   }
 }
 
-function isRecord(value: unknown): value is Manifest {
+export function isRecord(value: unknown): value is Manifest {
   return typeof value === "object" && value !== null;
 }

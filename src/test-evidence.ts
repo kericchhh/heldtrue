@@ -5,11 +5,10 @@ import { quote, quoteForShell } from "./quote.ts";
 import type { Problem } from "./report.ts";
 import { RULES_FILE } from "./root.ts";
 import type { Link, Rule } from "./rules.ts";
+import { callRunner } from "./test-call.ts";
+import type { CallResult, TestReport } from "./test-call.ts";
 import { targetFinder } from "./test-runners.ts";
 import type { Target } from "./test-runners.ts";
-import { callVitest } from "./vitest-call.ts";
-import type { CallResult } from "./vitest-call.ts";
-import type { TestReport } from "./vitest-child.ts";
 
 interface LinkedTest {
   readonly rule: Rule;
@@ -21,15 +20,23 @@ interface Finding extends LinkProblem {
   readonly status?: "broken link" | "failed" | "not checked";
 }
 
+type Describe = (names: string, unrun: Finding) => Finding;
+
 const PATH_SEPARATOR = " > ";
 const FIVE_MINUTES = 5 * 60 * 1000;
-const UNRUN_REASONS = { failed: "vitest reported an error", "timed out": "vitest ran longer than 5 minutes" } as const;
+const OUTCOMES: Readonly<Record<Exclude<TestReport["outcome"], "passed">, Describe>> = {
+  failed: (names, { fix }) => ({ status: "failed", message: `failed ${names}`, fix }),
+  errored: (_, unrun) => unrun,
+  inverted: (names) => ({ message: `expects ${names} to fail`, fix: "link a test that passes when the promise holds" }),
+  empty: (names) => ({ message: `has an empty group ${names}`, fix: "add a test to it" }),
+  skipped: (names) => ({ message: `skipped ${names}`, fix: "remove the skip or link another test" }),
+};
 
 export function createTestProducer({ timeoutMs = FIVE_MINUTES }: { readonly timeoutMs?: number } = {}): Producer {
   return async ({ root, rules }) => {
     const findTarget = targetFinder(root);
     const problems: Problem[] = [];
-    const calls = new Map<string, LinkedTest[]>();
+    const calls = new Map<string, { readonly target: Target; readonly tests: LinkedTest[] }>();
     for (const rule of rules) {
       const { test: link } = rule;
       if (link === undefined) continue;
@@ -37,15 +44,21 @@ export function createTestProducer({ timeoutMs = FIVE_MINUTES }: { readonly time
       if ("message" in target) {
         problems.push(describe(rule, link, target));
       } else {
-        const call = calls.get(target.directory) ?? [];
-        calls.set(target.directory, call);
-        call.push({ rule, link, target });
+        const key = JSON.stringify([target.runner.name, target.directory, target.nodeOptions]);
+        const call = calls.get(key) ?? { target, tests: [] };
+        calls.set(key, call);
+        call.tests.push({ rule, link, target });
       }
     }
-    for (const [directory, call] of calls) {
-      const files = new Set(call.map(({ target }) => target.file));
-      const result = await callVitest(join(root, directory), [...files], timeoutMs);
-      for (const { rule, link, target } of call) {
+    for (const { target: call, tests } of calls.values()) {
+      const result = await callRunner({
+        runner: call.runner.name,
+        cwd: join(root, call.directory),
+        files: unique(tests.map(({ target }) => target.file)),
+        nodeOptions: call.nodeOptions,
+        timeoutMs,
+      });
+      for (const { rule, link, target } of tests) {
         for (const finding of judge(result, link, target)) problems.push(describe(rule, link, finding));
       }
     }
@@ -64,21 +77,32 @@ function describe(rule: Rule, link: Link, { status = "not checked", message, fix
   };
 }
 
-function judge(result: CallResult, { fragment }: Link, { directory, file }: Target): readonly Finding[] {
-  const command = `npx vitest run ${quoteForShell(file)}`;
-  const rerun = directory === "" ? `run ${command}` : `cd ${quoteForShell(directory)} && ${command}`;
-  if (typeof result === "string") return [{ message: `not checked: ${UNRUN_REASONS[result]}`, fix: rerun }];
+function judge(result: CallResult, { fragment }: Link, { runner, directory, file }: Target): readonly Finding[] {
+  const { name } = runner;
+  const command = `${runner.command} ${quoteForShell(file)}`;
+  const fix = directory === "" ? `run ${command}` : `cd ${quoteForShell(directory)} && ${command}`;
+  const unrun = { message: `not checked: ${name} reported an error`, fix };
+  if (result === "failed") return [unrun];
+  if (result === "timed out") return [{ message: `not checked: ${name} ran longer than 5 minutes`, fix }];
   const modules = result.filter((candidate) => candidate.file === file);
-  if (modules.length === 0) return [{ message: "was not run by vitest", fix: "include it in the vitest config" }];
-  if (modules.some(({ isLoaded }) => !isLoaded)) return [{ message: "did not load", fix: rerun }];
-  const tests = modules.flatMap((candidate) => candidate.tests);
-  if (fragment === undefined) {
-    return tests.length > 0
-      ? judgeTests(tests, rerun)
-      : [{ message: "has no tests", fix: "add one or link another file" }];
+  if (modules.length === 0) return [{ message: `was not run by ${name}`, fix: `include it in the ${name} config` }];
+  if (modules.some(({ status }) => status === "custom runner")) {
+    return [{ message: `uses a custom ${name} runner`, fix: "use the default runner and testRunner" }];
   }
-  const named = tests.filter(({ path }) => isNamed(path, fragment));
-  if (named.length > 0) return judgeTests(named, rerun);
+  if (modules.some(({ status }) => status === "unloaded")) return [{ message: "did not load", fix }];
+  return judgeFile(
+    modules.flatMap(({ tests }) => tests),
+    fragment,
+    unrun,
+  );
+}
+
+function judgeFile(tests: readonly TestReport[], fragment: string | undefined, unrun: Finding): readonly Finding[] {
+  if (tests.length === 0 && fragment === undefined) {
+    return [{ message: "has no tests", fix: "add one or link another file" }];
+  }
+  const covered = fragment === undefined ? tests : tests.filter(({ path }) => isNamed(path, fragment));
+  if (fragment === undefined || covered.length > 0) return judgeTests(covered, unrun);
   return [
     {
       status: "broken link",
@@ -92,27 +116,15 @@ function isNamed(path: readonly string[], name: string): boolean {
   return path.some((part, index) => part === name || path.slice(0, index + 1).join(PATH_SEPARATOR) === name);
 }
 
-function judgeTests(tests: readonly TestReport[], rerun: string): readonly Finding[] {
-  const failed = nameTests(tests, "failed");
-  const inverted = nameTests(tests, "inverted");
-  const skipped = nameTests(tests, "skipped");
-  const findings: Finding[] = [];
-  if (failed !== undefined) findings.push({ status: "failed", message: `failed ${failed}`, fix: rerun });
-  if (tests.some(({ outcome }) => outcome === "errored")) {
-    findings.push({ message: `not checked: ${UNRUN_REASONS.failed}`, fix: rerun });
-  }
-  if (inverted !== undefined) {
-    findings.push({ message: `expects ${inverted} to fail`, fix: "link a test that passes when the promise holds" });
-  }
-  if (skipped !== undefined) {
-    findings.push({ message: `skipped ${skipped}`, fix: "remove the skip or link another test" });
-  }
-  return findings;
+function judgeTests(tests: readonly TestReport[], unrun: Finding): readonly Finding[] {
+  return Object.entries(OUTCOMES).flatMap(([outcome, describeOutcome]) => {
+    const matching = tests.filter((test) => test.outcome === outcome);
+    const [first, ...others] = unique(matching.map(({ path }) => path.join(PATH_SEPARATOR)));
+    if (first === undefined) return [];
+    return [describeOutcome(others.length > 0 ? `${quote(first)} and ${others.length} more` : quote(first), unrun)];
+  });
 }
 
-function nameTests(tests: readonly TestReport[], outcome: TestReport["outcome"]): string | undefined {
-  const matching = tests.filter((test) => test.outcome === outcome);
-  const [first, ...others] = new Set(matching.map(({ path }) => path.join(PATH_SEPARATOR)));
-  if (first === undefined) return undefined;
-  return others.length > 0 ? `${quote(first)} and ${others.length} more` : quote(first);
+function unique(values: readonly string[]): readonly string[] {
+  return [...new Set(values)];
 }

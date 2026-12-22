@@ -1,20 +1,11 @@
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { extname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type * as VitestNode from "vitest/node";
-import { compareText } from "./report.ts";
+import type { ModuleReport, TestReport } from "./test-call.ts";
 
-export interface TestReport {
-  readonly path: readonly string[];
-  readonly outcome: "passed" | "failed" | "skipped" | "inverted" | "errored";
-}
-
-export interface ModuleReport {
-  readonly file: string;
-  readonly isLoaded: boolean;
-  readonly tests: readonly TestReport[];
-}
-
+const SNAPSHOTS = fileURLToPath(new URL(`test-snapshots${extname(import.meta.filename)}`, import.meta.url));
+const OBSOLETE = "Obsolete snapshots found when no snapshot update is expected.";
 const OPTIONS: VitestNode.CliOptions = {
   watch: false,
   update: "none",
@@ -29,19 +20,17 @@ const OPTIONS: VitestNode.CliOptions = {
   onUnhandledError: () => true,
 };
 
-process.once("disconnect", () => {
-  process.kill(0, "SIGKILL");
-});
-const send = process.send?.bind(process);
-delete process.send;
-send?.(await runFiles(process.argv.slice(2)));
-
-async function runFiles(files: readonly string[]): Promise<readonly ModuleReport[]> {
+export async function runFiles(files: readonly string[]): Promise<readonly ModuleReport[]> {
   const linked = new Map(files.map((file) => [resolve(file), file]));
   const entry = createRequire(join(process.cwd(), "package.json")).resolve("vitest/node");
   const api: unknown = await import(pathToFileURL(entry).href);
   if (!isVitestNode(api)) throw new Error("vitest has no createVitest");
   const vitest = await api.createVitest(OPTIONS);
+  for (const project of vitest.projects) {
+    const { config } = project;
+    project.provide("heldtrueSnapshotEnvironment", config.snapshotEnvironment ?? "");
+    config.snapshotEnvironment = config.experimental.viteModuleRunner === false ? SNAPSHOTS : `${SNAPSHOTS}?inline`;
+  }
   const specifications = await vitest.globTestSpecifications();
   const runnable = specifications.filter(({ moduleId, pool }) => linked.has(moduleId) && pool !== "typescript");
   if (runnable.length === 0) return [];
@@ -49,10 +38,7 @@ async function runFiles(files: readonly string[]): Promise<readonly ModuleReport
   if (unhandledErrors.length > 0) throw new Error("stray error");
   if (testModules.some((testModule) => !testModule.ok())) process.exitCode = 0;
   await vitest.close();
-  if (process.exitCode !== undefined && process.exitCode !== 0) throw new Error("unexplained exit code");
-  return testModules
-    .toSorted((a, b) => compareText(a.project.name, b.project.name))
-    .map((testModule) => reportModule(testModule, linked.get(testModule.moduleId) ?? ""));
+  return testModules.map((testModule) => reportModule(testModule, linked.get(testModule.moduleId) ?? ""));
 }
 
 function isVitestNode(api: unknown): api is typeof VitestNode {
@@ -60,17 +46,28 @@ function isVitestNode(api: unknown): api is typeof VitestNode {
 }
 
 function reportModule(testModule: VitestNode.TestModule, file: string): ModuleReport {
-  const suites = Array.from(testModule.children.allSuites()).filter(hasErrors);
   const tests = [
     ...Array.from(testModule.children.allTests(), reportTest),
-    ...suites.map((suite): TestReport => ({ path: locate(suite).path, outcome: "errored" })),
+    ...Array.from(testModule.children.allSuites()).flatMap(reportSuite),
   ];
-  const isExplained = testModule.ok() || tests.some(({ outcome }) => outcome === "failed" || outcome === "errored");
+  const isExplained =
+    testModule.ok() ||
+    (testModule.errors().length > 0 && !hasErrors(testModule)) ||
+    tests.some(({ outcome }) => ["failed", "errored", "empty"].includes(outcome));
   return {
     file,
-    isLoaded: testModule.diagnostic().collectDuration > 0,
+    status: testModule.diagnostic().collectDuration > 0 ? "loaded" : "unloaded",
     tests: isExplained ? tests : tests.map(({ path }) => ({ path, outcome: "errored" })),
   };
+}
+
+function reportSuite(suite: VitestNode.TestSuite): readonly TestReport[] {
+  const { path } = locate(suite);
+  const { children, options } = suite;
+  if (children.size === 0) return [{ path, outcome: options.mode === "run" ? "empty" : "skipped" }];
+  if (!hasErrors(suite)) return [];
+  if (children.allTests().next().done !== true) return [{ path, outcome: "errored" }];
+  return Array.from(children.allSuites()).some(hasErrors) ? [] : [{ path, outcome: "empty" }];
 }
 
 function reportTest(test: VitestNode.TestCase): TestReport {
@@ -94,5 +91,5 @@ function locate({ name, parent }: VitestNode.TestCase | VitestNode.TestSuite) {
 }
 
 function hasErrors(suite: VitestNode.TestSuite | VitestNode.TestModule): boolean {
-  return suite.errors().length > 0;
+  return suite.errors().some(({ message }) => suite.type !== "module" || !message.startsWith(OBSOLETE));
 }
