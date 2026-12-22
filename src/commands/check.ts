@@ -2,7 +2,7 @@ import type { Producer, Producers } from "../evidence.ts";
 import { linkChecker } from "../rules/link-targets.ts";
 import { describeLoadFailure, loadRules } from "./load.ts";
 import { exitCodeFor, renderProblems } from "./report.ts";
-import type { Problem } from "../shared/problem.ts";
+import type { Problem, Status } from "../shared/problem.ts";
 import { diskFiles } from "../shared/repository.ts";
 import { RULES_FILE } from "../rules/root.ts";
 import { EVIDENCE_KINDS } from "../rules/rules.ts";
@@ -73,7 +73,10 @@ function readEvidence(kind: EvidenceKind, rules: readonly Rule[], checkLink: Ret
 }
 
 async function produceProblems({ root, kind, linked, produce }: Production) {
-  if (produce === undefined) return { problems: linked.map(({ unchecked }) => unchecked), failures: "" };
+  if (produce === undefined) {
+    const status: Status = kind === "prove" ? "unrun proof" : "not checked";
+    return { problems: linked.map(({ unchecked }) => ({ ...unchecked, status })), failures: "" };
+  }
   if (linked.length === 0) return { problems: [], failures: "" };
   const problems: Problem[] = [];
   const causes = new Set<string>();

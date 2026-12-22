@@ -133,9 +133,10 @@ test("failing", ${broken});
 test("explain gives one status for all tests of a rule: broken, then flaky, then not checked", () => {
   const root = runnerRepository("jest", {
     "rules.toml":
-      evidence("stable", "block", "cart.test.js#save") +
       evidence("shaky", "block", "cart.test.js#shaky") +
-      evidence("worst", "warn", "cart.test.js#cart"),
+      evidence("worst", "warn", "cart.test.js#cart") +
+      evidence("stable", "block", "cart.test.js#save") +
+      'prove = "cart.test.js"\n',
     "cart.test.js": `${counting("..")}
 test("save", () => {});
 describe("cart", () => {
@@ -154,22 +155,25 @@ describe("cart", () => {
   const skipped = `test "cart.test.js" skipped "cart > shaky > redo" ${unskip}`;
   assert.deepEqual(
     heldtrueWithRunner(root, "explain", "stable"),
-    pass(`${definition("stable", 1, "block", "save")}test status: tested\n`),
+    pass(
+      `${definition("stable", 9, "block", "save")}prove: cart.test.js\ntest status: tested\nproof status: not checked\n` +
+        "problem: warn stable rules.toml:13 prove not checked (fix: verify it by hand; heldtrue cannot yet)\n",
+    ),
   );
   assert.deepEqual(
     heldtrueWithRunner(root, "explain", "shaky"),
     pass(
-      `${definition("shaky", 5, "block", "shaky")}test status: flaky\n` +
-        `problem: shaky rules.toml:8 ${flaky}problem: shaky rules.toml:8 ${skipped}`,
+      `${definition("shaky", 1, "block", "shaky")}test status: flaky\n` +
+        `problem: shaky rules.toml:4 ${flaky}problem: shaky rules.toml:4 ${skipped}`,
     ),
   );
   assert.deepEqual(
     heldtrueWithRunner(root, "explain", "worst"),
     pass(
-      `${definition("worst", 9, "warn", "cart")}test status: broken\n` +
-        `problem: worst rules.toml:12 ${skipped}` +
-        `problem: warn worst rules.toml:12 test "cart.test.js" failed "cart > broken" ${command}` +
-        `problem: warn worst rules.toml:12 ${flaky}`,
+      `${definition("worst", 5, "warn", "cart")}test status: broken\n` +
+        `problem: worst rules.toml:8 ${skipped}` +
+        `problem: warn worst rules.toml:8 test "cart.test.js" failed "cart > broken" ${command}` +
+        `problem: warn worst rules.toml:8 ${flaky}`,
     ),
   );
 });

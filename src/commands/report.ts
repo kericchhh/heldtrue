@@ -3,8 +3,8 @@ import type { Problem, Status } from "../shared/problem.ts";
 import { escapeControls } from "../shared/quote.ts";
 
 const MAX_LINES = 20;
-const BY_PRECEDENCE: readonly Status[] = ["broken link", "block", "not checked", "warn"];
-const EXIT_CODES = { "broken link": 2, block: 1, "not checked": 2, warn: 0 } as const;
+const BY_PRECEDENCE: readonly Status[] = ["broken link", "block", "not checked", "warn", "unrun proof"];
+const EXIT_CODES = { "broken link": 2, block: 1, "not checked": 2, warn: 0, "unrun proof": 0 } as const;
 
 export function exitCodeFor(problems: readonly Problem[]): 0 | 1 | 2 {
   const worst = BY_PRECEDENCE.find((status) => problems.some((problem) => problem.status === status));
@@ -43,7 +43,7 @@ export function sortProblems(problems: readonly Problem[]): readonly Problem[] {
 }
 
 export function renderProblem({ status, rule, file, line, message, fix }: Problem): string {
-  const prefix = status === "warn" ? "warn " : "";
+  const prefix = EXIT_CODES[status] === 0 ? "warn " : "";
   return escapeControls(`${prefix}${rule} ${file}:${line} ${message} (fix: ${fix})`);
 }
 
