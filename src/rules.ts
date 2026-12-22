@@ -17,11 +17,19 @@ export interface Link {
   readonly line: number;
 }
 
-export interface Boundary {
+export interface ImportBoundary {
   readonly from: string;
   readonly cannotImport: readonly string[];
   readonly line: number;
 }
+
+export interface OwnerBoundary {
+  readonly file: string;
+  readonly name: string;
+  readonly line: number;
+}
+
+export type Boundary = ImportBoundary | OwnerBoundary;
 
 export interface Rule {
   readonly id: string;
@@ -34,11 +42,11 @@ export interface Rule {
 }
 
 type RuleDraft = Partial<Omit<Rule, "id" | "line">>;
-type BoundaryDraft = Partial<Omit<Boundary, "line">>;
+type BoundaryDraft = Partial<Omit<ImportBoundary, "line"> & { readonly owner: OwnerBoundary }>;
 type FieldReader<Draft, Key> = (draft: Draft, key: Key, field: TomlField) => Result<Draft>;
 
 const RULE_KEYS = ["promise", "level", ...EVIDENCE_KINDS] as const;
-const BOUNDARY_KEYS = ["from", "cannot-import"] as const;
+const BOUNDARY_KEYS = ["from", "cannot-import", "owner"] as const;
 const DEFAULT_LEVEL: Level = "warn";
 const DOT_SEGMENT_OR_TRAILING_SLASH = /(^|[\\/])\.\.?([\\/]|$)|[\\/]$/;
 const LINE_BREAKS = /[\n\r\v\f\u0085\u2028\u2029]+/g;
@@ -103,11 +111,16 @@ function readRuleField(draft: RuleDraft, key: RuleKey, field: TomlField): Result
 function readBoundary(field: TomlField): Result<Boundary> {
   const fields = tableFields(field);
   if (fields === undefined) {
-    return fail(field.line, '"boundary" must be a table with "from" and "cannot-import"');
+    return fail(field.line, '"boundary" must be a table with "owner" or "from" and "cannot-import"');
   }
   const draft = readFields(fields, BOUNDARY_KEYS, {}, readBoundaryField);
   if (!draft.ok) return draft;
-  const { from, cannotImport } = draft.value;
+  const { from, cannotImport, owner } = draft.value;
+  if (owner !== undefined) {
+    return from === undefined && cannotImport === undefined
+      ? succeed({ ...owner, line: field.line })
+      : fail(field.line, '"boundary" must have either "owner" or "from" and "cannot-import"');
+  }
   if (from === undefined) return fail(field.line, '"boundary" is missing "from"');
   if (cannotImport === undefined) return fail(field.line, '"boundary" is missing "cannot-import"');
   return succeed({ from, cannotImport, line: field.line });
@@ -119,7 +132,16 @@ function readBoundaryField(draft: BoundaryDraft, key: BoundaryKey, field: TomlFi
       return mapValue(readText(field), (from) => ({ ...draft, from }));
     case "cannot-import":
       return mapValue(readTextList(field), (cannotImport) => ({ ...draft, cannotImport }));
+    case "owner":
+      return mapValue(readOwner(field), (owner) => ({ ...draft, owner }));
   }
+}
+
+function readOwner(field: TomlField): Result<OwnerBoundary> {
+  const link = readLink(field);
+  if (!link.ok) return link;
+  const { file, fragment: name, line } = link.value;
+  return name === undefined ? fail(line, '"owner" must be a link like "path/to/file#name"') : succeed({ file, name, line });
 }
 
 function readFields<Draft, Key extends string>(
