@@ -4,7 +4,7 @@ import { closeSync, mkdirSync, openSync, realpathSync, symlinkSync, writeFileSyn
 import { basename, join, relative } from "node:path";
 import { test } from "node:test";
 import { error, heldtrue, incomplete, makeRepository, pass, toml, verified } from "./repository.helpers.ts";
-import { checkRepository } from "../src/check.ts";
+import { checkRepository } from "../src/commands/check.ts";
 
 const maxBytes = 4 * 1024 * 1024;
 

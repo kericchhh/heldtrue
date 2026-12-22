@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkRepository } from "../src/check.ts";
-import type { Producer } from "../src/check.ts";
-import type { Problem } from "../src/report.ts";
-import { explainRule } from "../src/run.ts";
+import { checkRepository } from "../src/commands/check.ts";
+import type { Producer } from "../src/evidence.ts";
+import type { Problem } from "../src/shared/problem.ts";
+import { explainRule } from "../src/commands/run.ts";
 import { error, incomplete, linkedRepository, makeRepository, pass, verified } from "./repository.helpers.ts";
 
 const problem: Problem = { status: "block", rule: "r", file: "Z.ts", line: 2, message: "m", fix: "f" };
