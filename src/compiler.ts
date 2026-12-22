@@ -1,15 +1,18 @@
 import { dirname, join, relative, resolve } from "node:path";
 import {
-  canHaveModifiers, isAsExpression, isBindingElement, isCallExpression, isExportAssignment, isExportDeclaration,
-  isExternalModuleReference, isIdentifier, isImportDeclaration, isImportEqualsDeclaration, isImportTypeNode,
-  isLiteralTypeNode, isNamedExports, isNamespaceExport, isNamespaceImport, isParenthesizedExpression,
-  isPropertyAccessExpression, isQualifiedName, isStringLiteralLikeNode, isVariableStatement, SyntaxKind,
+  canHaveModifiers, isAccessExpression, isArrayLiteralExpression, isAsExpression, isAssignmentOperator, isAwaitExpression,
+  isBinaryExpression, isBindingElement, isCallExpression, isDeleteExpression, isExportAssignment, isExportDeclaration,
+  isExternalModuleReference, isForInStatement, isForOfStatement, isIdentifier, isImportDeclaration, isImportEqualsDeclaration,
+  isImportTypeNode, isLiteralTypeNode, isNamedExports, isNamespaceExport, isNamespaceImport, isNonNullExpression,
+  isNumericLiteral, isObjectLiteralExpression, isParenthesizedExpression, isPostfixUnaryExpression, isPrefixUnaryExpression,
+  isPropertyAccessExpression, isPropertyAssignment, isQualifiedName, isSatisfiesExpression, isShorthandPropertyAssignment, isSpreadAssignment, isSpreadElement,
+  isStringLiteralLikeNode, isTypeAssertion, isVariableDeclaration, isVariableStatement, SyntaxKind,
 } from "typescript7/ast";
 import type {
-  BindingName, EntityName, ImportClause, ImportDeclaration, NamedExportBindings, Node, SourceFile,
+  AccessExpression, BindingName, EntityName, ImportClause, ImportDeclaration, NamedExportBindings, Node, SourceFile,
 } from "typescript7/ast";
-import { API, ModuleKind, ModuleResolutionKind } from "typescript7/sync";
-import type { ModuleResolver, ParsedCommandLine, RetainedSourceFile } from "typescript7/sync";
+import { API, JsxEmit, ModuleKind, ModuleResolutionKind, ScriptTarget, SymbolFlags, TypeFlags } from "typescript7/sync";
+import type { Checker, ModuleResolver, ParsedCommandLine, Program, RetainedSourceFile, Symbol, Type } from "typescript7/sync";
 import { isFile, isInside } from "./repository.ts";
 
 export const NAMESPACE = "*";
@@ -45,9 +48,24 @@ export interface Resolution {
   readonly isAlias: boolean;
 }
 
+export interface Change {
+  readonly file: string;
+  readonly line: number;
+  readonly isUnclear: boolean;
+}
+
+export interface ModuleLink {
+  readonly from: string;
+  readonly reference: Reference;
+  readonly to: string | undefined;
+}
+
+export type FindChanges = (ownerFile: string, name: string) => readonly Change[] | undefined;
+
 export interface Compiler {
   readonly read: (path: string) => ModuleFacts;
   readonly resolve: (fromPath: string, reference: Reference) => Resolution;
+  readonly openProgram: (files: readonly string[], links: readonly ModuleLink[]) => FindChanges;
   readonly close: () => void;
 }
 
@@ -64,6 +82,12 @@ interface Alias {
 
 type Locals = ReadonlyMap<string, Binding>;
 
+interface Value {
+  readonly type: Type;
+  readonly owned: "whole" | "copy" | undefined;
+  readonly isUnclear: boolean;
+}
+
 const CONFIG_NAMES = ["tsconfig.json", "jsconfig.json"];
 const HARMLESS_CONFIG_ERRORS = {
   unknownOption: 5023,
@@ -73,6 +97,22 @@ const HARMLESS_CONFIG_ERRORS = {
   noInputsFound: 18003,
 } as const;
 const HARMLESS_CONFIG_CODES: ReadonlySet<number> = new Set(Object.values(HARMLESS_CONFIG_ERRORS));
+const PROGRAM_OPTIONS = {
+  allowJs: true, strict: true, noEmit: true, types: [], jsx: JsxEmit.Preserve, target: ScriptTarget.ESNext,
+  module: ModuleKind.ESNext, moduleResolution: ModuleResolutionKind.Bundler,
+};
+const MUTATING_METHODS = [
+  "push", "set", "add", "delete", "clear", "fill", "pop", "shift", "unshift", "splice", "sort", "reverse", "copyWithin",
+  "getOrInsert", "getOrInsertComputed",
+];
+const ELEMENT_METHODS = ["at", "get", "find", "findLast"];
+const COPYING_METHODS = ["slice", "filter", "values", "entries"];
+const MUTATING_FUNCTIONS: Readonly<Partial<Record<string, readonly string[]>>> = {
+  Object: ["assign", "defineProperty", "defineProperties", "setPrototypeOf"],
+  Reflect: ["set", "defineProperty", "deleteProperty"],
+};
+const COLLECTION = /^(Readonly|Weak)?(Map|Set)$|Array$/;
+const LIBRARY_FILE = /\/lib\.[^/]+\.d\.ts$/;
 const IMPORT_WORD = /\b(import|require|from|exports)\b/;
 
 export function openCompiler(root: string): Compiler {
@@ -140,6 +180,20 @@ export function openCompiler(root: string): Compiler {
         .map(({ pattern, targets }) => ({ pattern, targets, rest: matchAlias(pattern, specifier) }));
       const path = matches.flatMap(({ targets, rest }) => rest === undefined ? [] : targets.map((target) => target.replace("*", () => rest))).find(isFile);
       return { path, isAlias: matches.some(({ pattern, rest }) => pattern !== "*" && rest !== undefined) };
+    },
+    openProgram: (files, links) => {
+      const keyOf = (directory: string, { specifier, isRequire }: Reference) => JSON.stringify([directory, specifier, isRequire]);
+      const resolutions = new Map(links.map(({ from, reference, to }) => {
+        const containingDirectory = dirname(join(root, from));
+        const resolutionMode = reference.isRequire ? ModuleKind.CommonJS as const : ModuleKind.ESNext as const;
+        const result = { resolvedFileName: to && join(root, to) };
+        return [keyOf(containingDirectory, reference), { moduleName: reference.specifier, containingDirectory, resolutionMode, result }];
+      }));
+      const moduleResolutions = { fallback: "resolve" as const, entries: [...resolutions.values()] };
+      const moduleResolver = api.createModuleResolver(PROGRAM_OPTIONS, { moduleResolutions });
+      const program = api.createProgram(files.map((file) => join(root, file)), PROGRAM_OPTIONS, { moduleResolver });
+      const locate = (path: string, reference: Reference) => resolutions.get(keyOf(dirname(path), reference))?.result.resolvedFileName;
+      return (ownerFile, name) => findChanges(program, root, files, { ownerFile, name }, locate);
     },
     close: () => {
       api.close();
@@ -329,4 +383,213 @@ function declaredExports(statement: Node): readonly string[] {
 function boundNames(name: BindingName): readonly string[] {
   if (isIdentifier(name)) return [name.text];
   return name.elements.flatMap((element) => isBindingElement(element) && element.name !== undefined ? boundNames(element.name) : []);
+}
+
+function findChanges(
+  program: Program,
+  root: string,
+  files: readonly string[],
+  { ownerFile, name }: { readonly ownerFile: string; readonly name: string },
+  locate: (path: string, reference: Reference) => string | undefined,
+): readonly Change[] | undefined {
+  const { checker } = program.getProject();
+  const ownerModule = checker.getSymbolOfSourceFile(join(root, ownerFile));
+  const exported = ownerModule && checker.getPropertyOfType(checker.getTypeOfSymbol(ownerModule), name);
+  const target = exported && exported.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+  const shorthand = target?.valueDeclaration?.kind === SyntaxKind.ShorthandPropertyAssignment ? target.valueDeclaration.resolve() : undefined;
+  const variable = shorthand ? checker.getShorthandAssignmentValueSymbol(shorthand) : target;
+  if (!variable || !(variable.flags & SymbolFlags.Variable)) return undefined;
+  if (variable.valueDeclaration?.path !== ownerModule?.valueDeclaration?.path) return undefined;
+  const findChanged = changeFinder(checker, variable, locate);
+  return files.filter((file) => file !== ownerFile).flatMap((file) => {
+    const source = program.getSourceFile(join(root, file));
+    if (source === undefined) return [];
+    const nodes: Node[] = [];
+    const pending: Node[] = [source];
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+      if (touchedObjects(node).length > 0) nodes.push(node);
+      node.forEachChild((child) => {
+        pending.push(child);
+      });
+    }
+    return findChanged(nodes).map(({ node, isUnclear }) =>
+      ({ file, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, isUnclear }));
+  });
+}
+
+function changeFinder(
+  checker: Checker,
+  variable: Symbol,
+  locate: (path: string, reference: Reference) => string | undefined,
+): (nodes: readonly Node[]) => readonly { readonly node: Node; readonly isUnclear: boolean }[] {
+  const symbols = new Map<Node, Symbol | undefined>();
+  const values = new Map<number, Value | undefined>();
+
+  const trace = (node: Node): Value | undefined => {
+    const value = follow(node);
+    if (value === undefined) return undefined;
+    const type = checker.getTypeAtLocation(node);
+    return isUntyped(type) ? value : { ...value, type };
+  };
+
+  const follow = (node: Node): Value | undefined => {
+    if (isWrapper(node)) return trace(node.expression);
+    if (isIdentifier(node)) return traceSymbol(symbols.has(node) ? symbols.get(node) : checker.getSymbolAtLocation(node));
+    if (isAccessExpression(node)) return member(trace(node.expression), accessedName(node));
+    const reference = readImport(isAwaitExpression(node) ? node.expression : node)?.reference;
+    if (reference !== undefined) {
+      const path = locate(node.getSourceFile().fileName, reference);
+      return traceSymbol(path === undefined ? undefined : checker.getSymbolOfSourceFile(path));
+    }
+    if (!isCallExpression(node) || !isAccessExpression(node.expression)) return undefined;
+    const method = accessedName(node.expression);
+    const isCopy = method !== undefined && COPYING_METHODS.includes(method);
+    if (method === undefined || (!isCopy && !ELEMENT_METHODS.includes(method))) return undefined;
+    const isObject = isCopy && isNamed(node.expression.expression, "Object");
+    const source = isObject ? node.arguments[0] : node.expression.expression;
+    const list = source && trace(source);
+    if (!list?.owned || (!isObject && !isBuiltIn(list.type, method))) return undefined;
+    return { ...list, owned: isCopy ? "copy" : "whole", type: checker.getAnyType() };
+  };
+
+  const member = (parent: Value | undefined, name: string | undefined): Value | undefined => {
+    const property = parent && name !== undefined ? checker.getPropertyOfType(parent.type, name) : undefined;
+    if (!parent?.owned) return traceSymbol(property);
+    const isComputed = property?.declarations.some(({ kind, path }) => kind === SyntaxKind.GetAccessor && !path.includes("/node_modules/"));
+    return {
+      owned: "whole",
+      type: property ? checker.getTypeOfSymbol(property) : checker.getAnyType(),
+      isUnclear: parent.isUnclear || isComputed === true,
+    };
+  };
+
+  const traceSymbol = (symbol: Symbol | undefined): Value | undefined => {
+    if (symbol === undefined || values.has(symbol.id)) return symbol && values.get(symbol.id);
+    values.set(symbol.id, undefined);
+    const isOwned = symbol.id === variable.id;
+    const value = isOwned || symbol.flags & SymbolFlags.ValueModule
+      ? { type: checker.getTypeOfSymbol(symbol), owned: isOwned ? "whole" as const : undefined, isUnclear: false }
+      : traceDeclaration(symbol);
+    values.set(symbol.id, value);
+    return value;
+  };
+
+  const traceDeclaration = (symbol: Symbol): Value | undefined => {
+    const declaration = (symbol.valueDeclaration ?? symbol.declarations[0])?.resolve();
+    if (declaration === undefined) return undefined;
+    if (isExportAssignment(declaration)) return trace(declaration.expression);
+    if (isBinaryExpression(declaration)) {
+      const isModule = symbol.name === "export=";
+      return trace(declaration.right) ?? (isModule ? { type: checker.getTypeOfSymbol(symbol), owned: undefined, isUnclear: false } : undefined);
+    }
+    if (isShorthandPropertyAssignment(declaration)) return traceSymbol(checker.getShorthandAssignmentValueSymbol(declaration));
+    if (symbol.flags & SymbolFlags.Alias) return traceSymbol(checker.getImmediateAliasedSymbol(symbol));
+    if (!isVariableDeclaration(declaration) && !isBindingElement(declaration)) return undefined;
+    const value = traceBinding(declaration);
+    return value?.owned && isReassigned(symbol, declaration) ? { ...value, isUnclear: true } : value;
+  };
+
+  const traceBinding = (declaration: Node): Value | undefined => {
+    if (isBindingElement(declaration)) {
+      const parent = traceBinding(declaration.parent.parent);
+      if (declaration.dotDotDotToken !== undefined) return parent?.owned && { ...parent, owned: "copy" };
+      const key = declaration.propertyName ?? declaration.name;
+      const value = member(parent, key && (isIdentifier(key) || isStringLiteralLikeNode(key)) ? key.text : undefined);
+      const mayDefault = value && declaration.initializer
+        && (isUntyped(value.type) || checker.getNonNullableType(value.type).id !== value.type.id);
+      return mayDefault ? { ...value, isUnclear: true } : value;
+    }
+    if (!isVariableDeclaration(declaration)) return undefined;
+    const loop = declaration.parent.parent;
+    if (isForOfStatement(loop)) return member(trace(loop.expression), undefined);
+    return declaration.initializer && trace(declaration.initializer);
+  };
+
+  const isReassigned = (symbol: Symbol, declaration: Node) =>
+    checker.getReferencesToSymbolInFile(declaration.getSourceFile().fileName, symbol).some((reference) => {
+      const node = reference.resolve();
+      return node !== undefined && isBinaryExpression(node.parent) && node.parent.left === node
+        && isAssignmentOperator(node.parent.operatorToken.kind);
+    });
+
+  const isBuiltIn = (type: Type, method: string): boolean => {
+    const property = checker.getPropertyOfType(checker.getNonNullableType(type), method);
+    return property !== undefined && checker.getRootSymbols(property).some((root) =>
+      COLLECTION.test(root.getParent()?.name ?? "") && root.declarations.some(({ path }) => LIBRARY_FILE.test(path)));
+  };
+
+  const findCall = (callee: AccessExpression, object: Node | undefined): Value | undefined => {
+    const value = object && trace(object);
+    if (value?.owned !== "whole" || object !== callee.expression) return value;
+    const method = accessedName(callee);
+    if (method !== undefined && isBuiltIn(value.type, method)) return value;
+    const mayMutate = isUntyped(value.type) || (method === undefined && MUTATING_METHODS.some((name) => isBuiltIn(value.type, name)));
+    const isElement = !isPropertyAccessExpression(callee)
+      && checker.getTypeAtLocation(callee.argumentExpression).flags & (TypeFlags.NumberLike | TypeFlags.ESSymbolLike);
+    return mayMutate && !isElement ? { ...value, isUnclear: true } : undefined;
+  };
+
+  return (nodes) => {
+    const roots = nodes.flatMap(touchedObjects).map(rootOf).filter(isIdentifier);
+    const found = checker.getSymbolAtLocation(roots);
+    for (const [index, root] of roots.entries()) symbols.set(root, found[index]);
+    return nodes.flatMap((node) => {
+      const changed = (isCallExpression(node) && isAccessExpression(node.expression)
+        ? [findCall(node.expression, touchedObjects(node)[0])]
+        : changedTargets(node).map((target) => {
+            const parent = trace(target.expression);
+            return parent?.owned ? parent : parent && trace(target);
+          })).filter((value) => value?.owned === "whole");
+      return changed.length === 0 ? [] : [{ node, isUnclear: changed.every((value) => value?.isUnclear) }];
+    });
+  };
+}
+
+function touchedObjects(node: Node): readonly Node[] {
+  if (!isCallExpression(node)) return changedTargets(node).map(({ expression }) => expression);
+  if (!isAccessExpression(node.expression)) return [];
+  const { expression } = node.expression;
+  const method = accessedName(node.expression);
+  if (method !== undefined && isIdentifier(expression) && MUTATING_FUNCTIONS[expression.text]?.includes(method)) {
+    return node.arguments.slice(0, 1);
+  }
+  return method === undefined || MUTATING_METHODS.includes(method) ? [expression] : [];
+}
+
+function rootOf(node: Node): Node {
+  let root = node;
+  while (isAccessExpression(root) || isCallExpression(root) || isWrapper(root)) root = root.expression;
+  return root;
+}
+
+function isUntyped({ flags }: Type): boolean {
+  return (flags & TypeFlags.AnyOrUnknown) !== 0;
+}
+
+function isWrapper(node: Node) {
+  return isParenthesizedExpression(node) || isAsExpression(node) || isNonNullExpression(node) || isSatisfiesExpression(node)
+    || isTypeAssertion(node);
+}
+
+function accessedName(node: AccessExpression): string | undefined {
+  if (isPropertyAccessExpression(node)) return node.name.text;
+  const { argumentExpression } = node;
+  return isStringLiteralLikeNode(argumentExpression) || isNumericLiteral(argumentExpression) ? argumentExpression.text : undefined;
+}
+
+function changedTargets(node: Node): readonly AccessExpression[] {
+  if (isBinaryExpression(node)) return isAssignmentOperator(node.operatorToken.kind) ? assignedAccesses(node.left) : [];
+  if (isForOfStatement(node) || isForInStatement(node)) return assignedAccesses(node.initializer);
+  if (isDeleteExpression(node)) return assignedAccesses(node.expression);
+  const isUpdate = isPostfixUnaryExpression(node)
+    || (isPrefixUnaryExpression(node) && (node.operator === SyntaxKind.PlusPlusToken || node.operator === SyntaxKind.MinusMinusToken));
+  return isUpdate ? assignedAccesses(node.operand) : [];
+}
+
+function assignedAccesses(target: Node): readonly AccessExpression[] {
+  if (isAccessExpression(target)) return [target];
+  if (isWrapper(target) || isSpreadElement(target) || isSpreadAssignment(target)) return assignedAccesses(target.expression);
+  if (isPropertyAssignment(target)) return assignedAccesses(target.initializer);
+  if (isArrayLiteralExpression(target)) return target.elements.flatMap(assignedAccesses);
+  return isObjectLiteralExpression(target) ? target.properties.flatMap(assignedAccesses) : [];
 }

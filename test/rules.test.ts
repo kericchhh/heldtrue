@@ -23,6 +23,11 @@ test("rules report the first invalid field at its source line", () => {
     ['[r]\nboundary.cannot-import="a"', 2, /"cannot-import" must be a non-empty array/],
     ["[r]\nboundary.cannot-import=[]", 2, /"cannot-import" must be a non-empty array/],
     ['[r]\nboundary.cannot-import=["a",1]', 2, /"cannot-import" must be a non-empty array/],
+    ['[r]\nboundary={owner="a#b",from="a",cannot-import=["b"]}', 2, /"boundary" must have either "owner" or "from" and "cannot-import"/],
+    ['[r]\nboundary={cannot-import=["b"],owner="a#b"}', 2, /"boundary" must have either "owner" or "from" and "cannot-import"/],
+    ['[r]\nboundary.owner="a.ts"', 2, /"owner" must be a link like "path\/to\/file#name"/],
+    ['[r]\nboundary.owner="../a.ts#b"', 2, /"owner" must be a link/],
+    ['[r]\nboundary.ownr="a#b"', 2, /"ownr", did you mean "owner"/],
     ["[r]\ntest=1", 2, /"test" must be a link/],
     [String.raw`[r]
 prove="a#x\u0000"`, 2, /"prove" must not contain control characters/],

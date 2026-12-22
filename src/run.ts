@@ -51,8 +51,10 @@ function renderRule(rule: Rule): string {
     lines.push(`${key}: ${link.file}${suffix}`);
   }
   if (rule.boundary !== undefined) {
-    const { from, cannotImport } = rule.boundary;
-    lines.push(`boundary: ${from} cannot import ${cannotImport.join(", ")}`);
+    const { boundary } = rule;
+    lines.push("file" in boundary
+      ? `boundary: only ${boundary.file} may change ${boundary.name}`
+      : `boundary: ${boundary.from} cannot import ${boundary.cannotImport.join(", ")}`);
   }
   return lines.map(escapeControls).join("\n") + "\n";
 }
