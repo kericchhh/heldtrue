@@ -4,6 +4,7 @@ import type { Modules, Target } from "./modules.ts";
 
 export interface Stop {
   readonly target: Target;
+  readonly name: string;
   readonly isUnclear: boolean;
 }
 
@@ -19,7 +20,7 @@ export function followReexports(
     reach(modules.resolve(file, reference), name, isUnclear || isDoubtful);
 
   const reach = (target: Target, name: string, isUnclear: boolean): readonly Stop[] =>
-    isStop(target) ? [{ target, isUnclear }] : visit(target, name, isUnclear);
+    isStop(target) ? [{ target, name, isUnclear }] : visit(target, name, isUnclear);
 
   const visit = ({ file }: Target, name: string, isUnclear: boolean): readonly Stop[] => {
     const key = JSON.stringify([file, name, isUnclear]);

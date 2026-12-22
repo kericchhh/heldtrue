@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { globSync, readdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Packages } from "./packages.ts";
@@ -35,6 +36,20 @@ export function findFiles(realRoot: string, entry: string): ReadonlySet<string> 
   if (!isWritten && !GLOB_CHARACTERS.test(path)) return undefined;
   const files = isWritten ? walk(entryPath) : expandGlob(realRoot, path);
   return new Set(files.map((file) => locateFile(realRoot, file)).filter((file) => file !== undefined));
+}
+
+export function readIgnored(realRoot: string): (file: string) => boolean {
+  const ignored = new Set(listIgnored(realRoot));
+  return (file) => ignored.has(file) || file.split("/").some((_, index, parts) => ignored.has(`${parts.slice(0, index).join("/")}/`));
+}
+
+function listIgnored(cwd: string): readonly string[] {
+  const args = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"];
+  try {
+    return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: Infinity, stdio: ["ignore", "pipe", "ignore"] }).split("\0");
+  } catch {
+    return [];
+  }
 }
 
 function walk(path: string): readonly string[] {

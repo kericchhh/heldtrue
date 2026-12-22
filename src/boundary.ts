@@ -1,8 +1,9 @@
 import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import type { Producer } from "./check.ts";
 import { ALL_BUT_DEFAULT, NAMESPACE, openCompiler } from "./compiler.ts";
-import type { Compiler, ImportFact } from "./compiler.ts";
-import { findFiles, readForbidden } from "./entries.ts";
+import type { Binding, Compiler, ImportFact } from "./compiler.ts";
+import { findFiles, readForbidden, readIgnored } from "./entries.ts";
 import type { Entry } from "./entries.ts";
 import { isCode, openModules } from "./modules.ts";
 import type { Modules, Target } from "./modules.ts";
@@ -13,7 +14,7 @@ import { followReexports } from "./reexports.ts";
 import type { Problem } from "./report.ts";
 import { locateFile } from "./repository.ts";
 import { RULES_FILE } from "./root.ts";
-import type { ImportBoundary, OwnerBoundary, Rule } from "./rules.ts";
+import type { ImportBoundary, LinkBoundary, Rule } from "./rules.ts";
 
 type Finding = Pick<Problem, "status" | "message" | "fix">;
 
@@ -27,7 +28,7 @@ interface Scope {
 
 interface Owned {
   readonly rule: Rule;
-  readonly owner: OwnerBoundary;
+  readonly owner: LinkBoundary;
 }
 
 type Fail = Parameters<Producer>[0]["fail"];
@@ -38,10 +39,11 @@ export const checkBoundaries: Producer = ({ root, rules, fail }) => {
   const problems: Problem[] = [];
   const scopes: Scope[] = [];
   const owned: Owned[] = [];
+  const derived: Owned[] = [];
   for (const rule of rules) {
     if (rule.boundary === undefined) continue;
     if ("file" in rule.boundary) {
-      owned.push({ rule, owner: rule.boundary });
+      (rule.boundary.key === "owner" ? owned : derived).push({ rule, owner: rule.boundary });
       continue;
     }
     try {
@@ -52,7 +54,7 @@ export const checkBoundaries: Producer = ({ root, rules, fail }) => {
       fail(rule, cause);
     }
   }
-  if (scopes.length + owned.length === 0) return Promise.resolve(problems);
+  if (scopes.length + owned.length + derived.length === 0) return Promise.resolve(problems);
 
   let compiler: Compiler | undefined;
   try {
@@ -61,15 +63,27 @@ export const checkBoundaries: Producer = ({ root, rules, fail }) => {
     for (const scope of scopes) {
       for (const file of scope.from) {
         try {
+          if (isCode(file)) compiler.requireProject(join(realRoot, file));
           problems.push(...checkFile(file, scope, modules));
         } catch (cause) {
           fail(scope.rule, cause);
         }
       }
     }
-    if (owned.length > 0) problems.push(...checkOwners(realRoot, owned, compiler, modules, fail));
+    if (owned.length + derived.length > 0) {
+      const isIgnored = readIgnored(realRoot);
+      const files = [...findFiles(realRoot, ".") ?? []].filter((file) => isCode(file) && !isIgnored(file));
+      if (owned.length > 0) problems.push(...checkOwners(realRoot, files, owned, compiler, modules, fail));
+      for (const link of derived) {
+        try {
+          problems.push(...checkDerived(realRoot, files, link, compiler, modules));
+        } catch (cause) {
+          fail(link.rule, cause);
+        }
+      }
+    }
   } catch (cause) {
-    for (const { rule } of [...scopes, ...owned]) fail(rule, cause);
+    for (const { rule } of [...scopes, ...owned, ...derived]) fail(rule, cause);
   } finally {
     compiler?.close();
   }
@@ -91,27 +105,30 @@ function readScope(realRoot: string, rule: Rule, { from, cannotImport, line }: I
   return { scope: { rule, from: readable, forbidden: entries.map(({ entry }) => entry) }, problems };
 }
 
-function checkOwners(realRoot: string, owned: readonly Owned[], compiler: Compiler, modules: Modules, fail: Fail): readonly Problem[] {
+function checkOwners(
+  realRoot: string, files: readonly string[], owned: readonly Owned[], compiler: Compiler, modules: Modules, fail: Fail,
+): readonly Problem[] {
   try {
-    const links = [...findFiles(realRoot, ".") ?? []].filter(isCode).flatMap((from) =>
+    const sources = new Set(files);
+    const links = Array.from(sources, (from) =>
       modules.read(from).imports.flatMap(({ line, reference, names }) => {
         if (reference === undefined) return [];
         const { file, declaration, isMissing } = modules.resolve(from, reference);
-        return [{ from, line, reference, names, isMissing, to: file !== undefined && isCode(file) ? file : declaration }];
-      }));
+        const to = file !== undefined && isCode(file) ? file : declaration;
+        if (to !== undefined && isCode(to)) sources.add(to);
+        return [{ from, line, reference, names, isMissing, to }];
+      })).flat();
     const reaching = new Set(owned.flatMap(({ owner }) => locateFile(realRoot, owner.file) ?? []).filter(isCode));
     for (const file of reaching) for (const { from, to } of links) if (to === file) reaching.add(from);
     const findChanges = compiler.openProgram([...reaching], links);
-    return owned.flatMap(({ rule, owner: { file: written, name, line } }): readonly Problem[] => {
+    return owned.flatMap(({ rule, owner: link }): readonly Problem[] => {
+      const { file: written, name } = link;
       const file = locateFile(realRoot, written);
       const changes = file !== undefined && isCode(file) ? findChanges(file, name) : undefined;
-      if (changes === undefined) {
-        const message = `boundary ${quote(written)} has no exported variable ${quote(name)}`;
-        return [{ status: "broken link", rule: rule.id, file: RULES_FILE, line, message, fix: "export it from the file or correct the link" }];
-      }
+      if (changes === undefined) return [missingExport(rule, link, "variable")];
       const owner = quoteInFull(written);
       const unresolved = links.filter(({ from, names, isMissing }) =>
-        isMissing && from !== file && [name, NAMESPACE, ALL_BUT_DEFAULT].some((candidate) => names.includes(candidate)));
+        isMissing && from !== file && mayBring(names, [name]));
       return [...unresolved.map(({ from, line: at, reference }): Problem => ({
         rule: rule.id, file: from, line: at, status: "not checked", message: `cannot resolve ${quoteInFull(reference.specifier)}`, fix: "correct the import",
       })), ...changes.map(({ isUnclear, ...at }): Problem => ({
@@ -125,6 +142,40 @@ function checkOwners(realRoot: string, owned: readonly Owned[], compiler: Compil
     for (const { rule } of owned) fail(rule, cause);
     return [];
   }
+}
+
+function checkDerived(
+  realRoot: string, files: readonly string[], { rule, owner: link }: Owned, compiler: Compiler, modules: Modules,
+): readonly Problem[] {
+  const { file: written, name, line } = link;
+  const owner = locateFile(realRoot, written);
+  const exported = owner !== undefined && isCode(owner) ? compiler.findExported(join(realRoot, owner), name) : undefined;
+  if (exported === undefined) return [missingExport(rule, link, "function or variable")];
+  if (exported.reads.length === 0) {
+    const message = `boundary ${quote(name)} reads no property to compare`;
+    return [{ status: "not checked", rule: rule.id, file: RULES_FILE, line, message, fix: "verify it by hand" }];
+  }
+  const isOwner = ({ file }: Target) => file === owner;
+  const usesOwner = (from: string, { reference, name: imported }: Binding) => {
+    const target = modules.resolve(from, reference);
+    const reached = isOwner(target) ? [imported] : followReexports(modules, target, [imported], isOwner).map((stop) => stop.name);
+    return mayBring(reached, exported.names);
+  };
+  return files.filter((file) => file !== owner).flatMap((file) => compiler.findComputations(join(realRoot, file), exported.ownName)
+    .filter(({ reads, uses }) => exported.reads.every((property) => reads.includes(property)) && !uses.some((binding) => usesOwner(file, binding)))
+    .map(({ line: at }): Problem => ({
+      status: "warn", rule: rule.id, file, line: at,
+      message: `works out its own ${quoteInFull(exported.ownName)}`, fix: `use ${quoteInFull(exported.ownName)} from ${quoteInFull(written)}`,
+    })));
+}
+
+function mayBring(imported: readonly string[], names: readonly string[]): boolean {
+  return [...names, NAMESPACE, ALL_BUT_DEFAULT].some((name) => imported.includes(name));
+}
+
+function missingExport(rule: Rule, { file, name, line }: LinkBoundary, kind: string): Problem {
+  const message = `boundary ${quote(file)} has no exported ${kind} ${quote(name)}`;
+  return { status: "broken link", rule: rule.id, file: RULES_FILE, line, message, fix: "export it from the file or correct the link" };
 }
 
 function checkFile(file: string, { rule, forbidden }: Scope, modules: Modules): readonly Problem[] {

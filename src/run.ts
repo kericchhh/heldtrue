@@ -52,9 +52,12 @@ function renderRule(rule: Rule): string {
   }
   if (rule.boundary !== undefined) {
     const { boundary } = rule;
-    lines.push("file" in boundary
-      ? `boundary: only ${boundary.file} may change ${boundary.name}`
-      : `boundary: ${boundary.from} cannot import ${boundary.cannotImport.join(", ")}`);
+    if (!("file" in boundary)) {
+      lines.push(`boundary: ${boundary.from} cannot import ${boundary.cannotImport.join(", ")}`);
+    } else {
+      const { key, file, name } = boundary;
+      lines.push(key === "owner" ? `boundary: only ${file} may change ${name}` : `boundary: ${name} is computed by ${file}`);
+    }
   }
   return lines.map(escapeControls).join("\n") + "\n";
 }
