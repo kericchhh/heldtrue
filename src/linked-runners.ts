@@ -1,16 +1,20 @@
 import { readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, posix } from "node:path";
+import type { Caller } from "./linked-call.ts";
 import type { LinkProblem } from "./links.ts";
 import { isRecord, lists, readManifest } from "./packages.ts";
 import type { Manifest } from "./packages.ts";
+import { quote } from "./quote.ts";
 import { diskFiles } from "./repository.ts";
+import type { Link } from "./rules.ts";
 
-export interface Runner {
+interface Runner {
   readonly name: "vitest" | "jest";
   readonly version: string;
   readonly command: string;
   readonly config: RegExp;
+  readonly custom: string;
 }
 
 export interface Target {
@@ -18,6 +22,14 @@ export interface Target {
   readonly directory: string;
   readonly file: string;
   readonly nodeOptions: readonly string[];
+}
+
+interface Place {
+  readonly runner: Runner;
+  readonly home: string;
+  readonly file: string;
+  readonly configured: readonly string[];
+  readonly undecided: readonly string[];
 }
 
 interface Package {
@@ -30,44 +42,87 @@ const VITEST: Runner = {
   version: "5",
   command: "npx vitest run",
   config: /^vite(?:st)?\.config\.[cm]?[jt]s$/u,
+  custom: "runner",
 };
 const JEST: Runner = {
   name: "jest",
   version: "30",
   command: "npx jest --runTestsByPath",
   config: /^jest\.config\.(?:[cm]?[jt]s|json)$/u,
+  custom: "runner and testRunner",
 };
 const VITEST_IMPORT = /^\s*(?:import|export)\b[^;"'`]*["']vitest["']/mu;
 const MODULES_OPTION = "--experimental-vm-modules";
 
-export function targetFinder(root: string): (link: string) => Target | LinkProblem {
-  const { read } = diskFiles(root);
+export async function findTargets<Linked extends { readonly link: Link }>(
+  root: string,
+  links: readonly Linked[],
+  caller: Caller,
+): Promise<readonly (Linked & { readonly target: Target | LinkProblem })[]> {
   const readPackage = remember((directory) => readManifest(join(root, directory, "package.json")));
   const versions = {
     vitest: remember((directory) => installedVersion(join(root, directory), "vitest")),
     jest: remember((directory) => installedVersion(join(root, directory), "jest")),
   };
+  const locate = placeFinder(root, readPackage);
+  const places = links.map((linked) => ({ linked, place: locate(linked.link.file) }));
+  const allowsModules = (directory: string) =>
+    readPackage(directory).some(({ scripts }) => isRecord(scripts) && String(scripts.test).includes(MODULES_OPTION));
+  const settle = async (place: Place): Promise<Target | LinkProblem> => {
+    const { runner, home, file } = place;
+    const directory = await chooseDirectory(place, caller);
+    if (typeof directory !== "string") return directory;
+    const usesModules = runner === JEST && (allowsModules(home) || allowsModules(directory));
+    const nodeOptions = usesModules ? [MODULES_OPTION] : [];
+    const problem = findVersionProblem(runner, versions[runner.name](directory));
+    return problem ?? { runner, directory, nodeOptions, file: posix.relative(directory, file) };
+  };
+  const settled: (Linked & { readonly target: Target | LinkProblem })[] = [];
+  for (const { linked, place } of places) {
+    settled.push({ ...linked, target: "message" in place ? place : await settle(place) });
+  }
+  return settled;
+}
+
+async function chooseDirectory(
+  { home, configured, undecided }: Place,
+  { hasTestSettings }: Caller,
+): Promise<string | LinkProblem> {
+  for (const directory of configured) {
+    const answer = undecided.includes(directory) ? await hasTestSettings(directory) : true;
+    if (answer === true) return directory;
+    if (answer !== false) {
+      const place = quote(answer.slow === "" ? "." : answer.slow);
+      return {
+        message: `not checked: the vite.config in ${place} took longer than 10 seconds`,
+        fix: "add a vitest.config there",
+      };
+    }
+  }
+  return configured[0] ?? home;
+}
+
+function placeFinder(root: string, readPackage: (directory: string) => readonly Manifest[]) {
+  const { read } = diskFiles(root);
   const readNames = remember((directory) => readdirSync(join(root, directory)));
   const hasConfig = ({ name, config }: Runner, directory: string) =>
     readNames(directory).some((entry) => config.test(entry)) ||
     (name === "jest" && readPackage(directory).some((manifest) => Object.hasOwn(manifest, "jest")));
-  const allowsModules = (directory: string) =>
-    readPackage(directory).some(({ scripts }) => isRecord(scripts) && String(scripts.test).includes(MODULES_OPTION));
-  const findRun = (runner: Runner, home: string): Omit<Target, "file"> => {
-    const directory = [home, ...ancestors(home)].find((candidate) => hasConfig(runner, candidate)) ?? home;
-    const usesModules = runner === JEST && (allowsModules(home) || allowsModules(directory));
-    return { runner, directory, nodeOptions: usesModules ? [MODULES_OPTION] : [] };
-  };
-  return (link) => {
+  return (link: string): Place | LinkProblem => {
     const file = posix.normalize(link);
-    const packages = ancestors(file).flatMap((directory): readonly Package[] =>
+    const directories = ancestors(file);
+    const packages = directories.flatMap((directory): readonly Package[] =>
       readPackage(directory).map((manifest) => ({ directory, manifest })),
     );
     const runner = chooseRunner(read(file) ?? "", packages);
     if ("message" in runner) return runner;
-    const run = findRun(runner, packages[0]?.directory ?? "");
-    const version = versions[runner.name](run.directory);
-    return findVersionProblem(runner, version) ?? { ...run, file: posix.relative(run.directory, file) };
+    const home = packages[0]?.directory ?? "";
+    const configured = directories.slice(directories.indexOf(home)).filter((directory) => hasConfig(runner, directory));
+    const own = configured.findIndex(
+      (directory) => runner === JEST || readNames(directory).some((entry) => entry.startsWith("vitest.config.")),
+    );
+    const shared = own === -1 ? configured : configured.slice(0, own);
+    return { runner, home, file, configured, undecided: configured.length > 1 ? shared : [] };
   };
 }
 

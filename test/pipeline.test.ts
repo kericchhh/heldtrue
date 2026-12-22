@@ -154,12 +154,16 @@ test("explain lists every problem of the rule and keeps the definition when a pr
   const problems = Array.from({ length: 25 }, (_, i) => ({ ...problem, line: i + 1 }));
   const many: Producer = () => Promise.resolve([...problems.toReversed(), problem]);
   const lines = problems.map(({ line }) => `problem: r Z.ts:${line} m (fix: f)\n`).join("");
-  assert.deepEqual(await explainRule(linkedRepository(), "r", { ...verified, test: many }), pass(definition + lines));
+  assert.deepEqual(
+    await explainRule(linkedRepository(), "r", { ...verified, test: many }),
+    pass(definition + "test status: broken\n" + lines),
+  );
   const fail: Producer = () => Promise.reject(new Error("offline"));
   assert.deepEqual(await explainRule(linkedRepository(), "r", { test: fail }), {
     ...error("heldtrue: test check failed: offline"),
     stdout:
       definition +
+      "test status: not checked\n" +
       "problem: r rules.toml:3 test not checked (fix: verify it by hand; heldtrue cannot yet)\n" +
       "problem: r rules.toml:4 prove not checked (fix: verify it by hand; heldtrue cannot yet)\n",
   });

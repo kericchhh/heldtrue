@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import { evidence, heldtrueWithRunner, manifest, runnerRepository } from "./linked-tests.helpers.ts";
-import { incomplete } from "./repository.helpers.ts";
+import { counting, evidence, heldtrueWithRunner, manifest, runnerRepository } from "./linked-tests.helpers.ts";
+import { blocked, incomplete } from "./repository.helpers.ts";
 
 const jestRunner = createRequire(createRequire(import.meta.url).resolve("jest")).resolve("jest-runner");
 
@@ -116,6 +116,30 @@ test("a late error is seen even after another file failed to load", () => {
     heldtrueWithRunner(root, "check"),
     incomplete(
       `unloadable rules.toml:4 ${unchecked("unloadable.test.js")}late rules.toml:8 ${unchecked("late.test.js")}`,
+    ),
+  );
+});
+
+test("a late rejection that a retry of the whole group hides is flaky", () => {
+  const root = runnerRepository("jest", {
+    "rules.toml": evidence("late", "block", "late.test.js"),
+    "late.test.js": `${counting("..")}
+describe("cart", () => {
+  jest.retryTimes(1, { entireDescribe: true });
+  describe("undo", () => {
+    test("rejects", () => {
+      if (count("late") % 2 === 1) setTimeout(() => void Promise.reject(new Error("detail")), 10);
+    });
+    test("waits", () => new Promise((resolve) => setTimeout(resolve, 200)));
+  });
+});
+`,
+  });
+  assert.deepEqual(
+    heldtrueWithRunner(root, "check"),
+    blocked(
+      'late rules.toml:4 test "late.test.js" flaky "cart > undo > rejects" ' +
+        "(fix: run npx jest --runTestsByPath late.test.js)\n",
     ),
   );
 });

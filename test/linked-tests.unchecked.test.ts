@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { describeRunners, evidence, heldtrueWithRunner, rerun, runnerRepository } from "./linked-tests.helpers.ts";
+import {
+  counting,
+  describeRunners,
+  evidence,
+  heldtrueWithRunner,
+  rerun,
+  runnerRepository,
+} from "./linked-tests.helpers.ts";
 import { incomplete } from "./repository.helpers.ts";
 
 const differences = {
@@ -142,7 +151,8 @@ describe("cart", () => { throw new Error("detail"); });
         evidence("excluded", "warn", "packages/excluded/spec/a.js") +
         evidence("healthy", "block", "packages/healthy/a.test.js"),
       ...Object.fromEntries(packages.map((directory) => [`packages/${directory}/package.json`, "{}"])),
-      "packages/stray/stray.test.js": `${imports("test")}test("fine", () => { void Promise.reject(new Error("detail")); });\n`,
+      "packages/stray/stray.test.js": `${imports("test")}${counting("../../..")}count("runs");
+test("fine", () => { void Promise.reject(new Error("detail")); });\n`,
       "packages/stray/calm.test.js": fine,
       [`packages/stray/${name}.config.js`]: config(quiet),
       [`packages/config/${name}.config.js`]: 'throw new Error("detail");\n',
@@ -165,5 +175,6 @@ test("fine", () => {});
           `excluded rules.toml:20 test "packages/excluded/spec/a.js" ${excluded}`,
       ),
     );
+    assert.equal(readFileSync(join(root, "../runs"), "utf8"), "x");
   });
 });

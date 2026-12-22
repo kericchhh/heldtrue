@@ -56,6 +56,17 @@ export const manifest = (...names: string[]) =>
 export const evidence = (id: string, level: string, link: string) =>
   toml(`[${id}]`, 'promise = "p"', `level = "${level}"`, `test = "${link}"`);
 
+export const counting = (outside: string) =>
+  `const { appendFileSync, readFileSync } = process.getBuiltinModule("node:fs");
+const count = (name) => {
+  appendFileSync("${outside}/" + name, "x");
+  return readFileSync("${outside}/" + name, "utf8").length;
+};
+const failsOn = (name, ...attempts) => () => {
+  if (attempts.includes(count(name))) throw new Error("detail");
+};
+`;
+
 export const rerun = ({ command }: Runner, file: string, directory?: string) =>
   `(fix: ${directory === undefined ? "run" : `cd ${directory} &&`} ${command} ${file})\n`;
 

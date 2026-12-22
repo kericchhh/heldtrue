@@ -16,8 +16,8 @@ export type Producer = (context: {
 
 export type Producers = Readonly<Partial<Record<EvidenceKind, Producer>>>;
 
-export interface Findings {
-  readonly problems: readonly Problem[];
+interface Findings {
+  readonly problems: ReadonlyMap<EvidenceKind, readonly Problem[]>;
   readonly failures: string;
 }
 
@@ -34,7 +34,7 @@ interface Production {
 }
 
 export const defaultProducers: Producers = {
-  test: async (context) => (await import("./test-evidence.ts")).createTestProducer()(context),
+  test: async (context) => (await import("./linked-evidence.ts")).createTestProducer()(context),
   boundary: async (context) => (await import("./boundary.ts")).checkBoundaries(context),
 };
 
@@ -42,19 +42,20 @@ export async function checkRepository(root: string, producers: Producers): Promi
   const rules = loadRules(root);
   if (!rules.ok) return describeLoadFailure(rules.error);
   const findings = await findProblems(root, rules.value, producers);
-  const { problems, failures } = findings;
+  const { failures } = findings;
+  const problems = [...findings.problems.values()].flat();
   const code = failures === "" ? exitCodeFor(problems) : 2;
   return { code, stdout: renderProblems(problems), stderr: failures };
 }
 
 export async function findProblems(root: string, rules: readonly Rule[], producers: Producers): Promise<Findings> {
   const checkLink = linkChecker(diskFiles(root));
-  const problems: Problem[] = [];
+  const problems = new Map<EvidenceKind, readonly Problem[]>();
   let failures = "";
   for (const kind of EVIDENCE_KINDS) {
     const { broken, linked } = readEvidence(kind, rules, checkLink);
     const produced = await produceProblems({ root, kind, linked, produce: producers[kind] });
-    for (const problem of [...broken, ...produced.problems]) problems.push(problem);
+    problems.set(kind, [...broken, ...produced.problems]);
     failures += produced.failures;
   }
   return { problems, failures };
@@ -78,7 +79,7 @@ function readEvidence(kind: EvidenceKind, rules: readonly Rule[], checkLink: Ret
   return { broken, linked };
 }
 
-async function produceProblems({ root, kind, linked, produce }: Production): Promise<Findings> {
+async function produceProblems({ root, kind, linked, produce }: Production) {
   if (produce === undefined) return { problems: linked.map(({ unchecked }) => unchecked), failures: "" };
   if (linked.length === 0) return { problems: [], failures: "" };
   const problems: Problem[] = [];

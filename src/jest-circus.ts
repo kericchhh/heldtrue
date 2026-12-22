@@ -1,4 +1,4 @@
-import type { TestReport } from "./test-call.ts";
+import type { TestReport } from "./linked-call.ts";
 
 interface Test {
   readonly type: "test";
@@ -26,9 +26,15 @@ interface Expect {
   readonly getState: () => { readonly snapshotState: { save: () => object } };
 }
 
-type Event =
-  | { readonly name: "setup"; readonly runtimeGlobals: { readonly expect: Expect } }
-  | { readonly name: "run_start" }
+type SetupEvent =
+  { readonly name: "setup"; readonly runtimeGlobals: { readonly expect: Expect } } | { readonly name: "run_start" };
+
+type TestEvent =
+  | { readonly name: "test_retry"; readonly test: Test }
+  | {
+      readonly name: "run_describe_start" | "run_describe_finish" | "describe_retry";
+      readonly describeBlock: Block;
+    }
   | { readonly name: "add_hook"; readonly asyncError: unknown }
   | {
       readonly name: "hook_failure";
@@ -37,8 +43,16 @@ type Event =
       readonly describeBlock?: Block;
     };
 
+interface Seen {
+  readonly beforeAll: Set<Block>;
+  readonly afterAll: Set<Block>;
+  readonly stumbled: Set<Test>;
+  readonly errors: Set<unknown>;
+  readonly attempts: Map<Test, readonly unknown[]>;
+}
+
 interface Environment {
-  handleTestEvent?: (event: Event, state: State) => unknown;
+  handleTestEvent?: (event: SetupEvent | TestEvent, state: State) => unknown;
 }
 
 export interface Runners {
@@ -88,44 +102,89 @@ export function usesDefaults(config: Runners, defaults: Runners): boolean {
 }
 
 function listen(environment: Environment): () => Pick<CircusRun, "tests" | "hasStrayError"> {
-  const failed = { beforeAll: new Set<Block>(), afterAll: new Set<Block>() };
-  const placed = new Set<unknown>();
+  const seen = {
+    beforeAll: new Set<Block>(),
+    afterAll: new Set<Block>(),
+    stumbled: new Set<Test>(),
+    errors: new Set(),
+    attempts: new Map<Test, readonly unknown[]>(),
+  };
   let latest: State | undefined;
   let expect: Expect | undefined;
   const { handleTestEvent } = environment;
   environment.handleTestEvent = (event, state) => {
     latest = state;
-    if (event.name === "setup") ({ expect } = event.runtimeGlobals);
-    if (event.name === "run_start" && expect !== undefined) {
-      expect.getState().snapshotState.save = () => ({ deleted: false, saved: false });
-    }
-    if (event.name === "add_hook") placed.add(event.asyncError);
-    if (event.name === "hook_failure" && event.describeBlock !== undefined) {
-      failed[event.hook.type === "beforeAll" ? "beforeAll" : "afterAll"].add(event.describeBlock);
-      placed.add(event.error);
+    if (event.name === "setup") {
+      ({ expect } = event.runtimeGlobals);
+    } else if (event.name === "run_start") {
+      if (expect !== undefined) expect.getState().snapshotState.save = () => ({ deleted: false, saved: false });
+    } else {
+      record(event, seen);
     }
     return handleTestEvent?.call(environment, event, state);
   };
-
-  const isUnder = (blocks: ReadonlySet<Block>, { parent }: Block | Test): boolean =>
-    parent !== undefined && (blocks.has(parent) || isUnder(blocks, parent));
-  const judge = (test: Test): TestReport["outcome"] => {
-    if (isUnder(failed.beforeAll, test)) return "errored";
-    if (test.errors.length > 0) return "failed";
-    if (isUnder(failed.afterAll, test)) return "errored";
-    if (test.status !== "done") return "skipped";
-    return test.failing ? "inverted" : "passed";
-  };
-  const report = (entry: Block | Test, parents: readonly string[]): readonly TestReport[] => {
-    const path = [...parents, entry.name];
-    if (entry.type === "test") return [{ path, outcome: judge(entry) }];
-    const reports = entry.children.flatMap((child) => report(child, path));
-    if (reports.length > 0) return reports;
-    return [{ path, outcome: entry.mode === "skip" ? "skipped" : "empty" }];
-  };
   return () => ({
-    tests: latest?.rootDescribeBlock.children.flatMap((entry) => report(entry, [])) ?? [],
+    tests: latest?.rootDescribeBlock.children.flatMap((entry) => report(entry, [], seen)) ?? [],
     hasStrayError:
-      latest?.unhandledErrors.some((error) => !placed.has(Array.isArray(error) ? error[0] : error)) ?? true,
+      latest?.unhandledErrors.some((error) => !seen.errors.has(Array.isArray(error) ? error[0] : error)) ?? true,
   });
+}
+
+function record(event: TestEvent, seen: Seen): void {
+  const { beforeAll, afterAll, stumbled, errors } = seen;
+  switch (event.name) {
+    case "add_hook":
+      errors.add(event.asyncError);
+      break;
+    case "hook_failure":
+      if (event.describeBlock === undefined) break;
+      (event.hook.type === "beforeAll" ? beforeAll : afterAll).add(event.describeBlock);
+      errors.add(event.error);
+      break;
+    case "run_describe_start":
+      beforeAll.delete(event.describeBlock);
+      break;
+    case "run_describe_finish":
+      keepErrors(event.describeBlock, seen);
+      break;
+    case "describe_retry":
+      markRetried(event.describeBlock, seen);
+      break;
+    case "test_retry":
+      stumbled.add(event.test);
+      break;
+  }
+}
+
+function keepErrors(block: Block, { attempts }: Seen): void {
+  for (const test of testsIn(block)) attempts.set(test, test.errors);
+}
+
+function markRetried(block: Block, { attempts, stumbled }: Seen): void {
+  for (const test of testsIn(block)) if (attempts.get(test)?.length !== 0) stumbled.add(test);
+}
+
+function testsIn({ children }: Block): readonly Test[] {
+  return children.flatMap((child) => (child.type === "test" ? [child] : testsIn(child)));
+}
+
+function report(entry: Block | Test, parents: readonly string[], seen: Seen): readonly TestReport[] {
+  const path = [...parents, entry.name];
+  if (entry.type === "test") return [{ path, outcome: judge(entry, seen) }];
+  const reports = entry.children.flatMap((child) => report(child, path, seen));
+  if (reports.length > 0) return reports;
+  return [{ path, outcome: entry.mode === "skip" ? "skipped" : "empty" }];
+}
+
+function judge(test: Test, { beforeAll, afterAll, stumbled }: Seen): TestReport["outcome"] {
+  if (isUnder(beforeAll, test)) return "errored";
+  if (test.errors.length > 0) return "failed";
+  if (isUnder(afterAll, test)) return "errored";
+  if (test.status !== "done") return "skipped";
+  if (test.failing) return "inverted";
+  return stumbled.has(test) ? "flaky" : "passed";
+}
+
+function isUnder(blocks: ReadonlySet<Block>, { parent }: Block | Test): boolean {
+  return parent !== undefined && (blocks.has(parent) || isUnder(blocks, parent));
 }

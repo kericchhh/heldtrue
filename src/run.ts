@@ -3,6 +3,7 @@ import { describeLoadFailure, loadRules } from "./load.ts";
 import { error, type CommandOutcome } from "./outcome.ts";
 import { escapeControls, MAX_DIAGNOSTIC_LENGTH, quote } from "./quote.ts";
 import { renderProblem, sortProblems } from "./report.ts";
+import type { Problem } from "./report.ts";
 import { findRoot } from "./root.ts";
 import type { Boundary, Rule } from "./rules.ts";
 import { suggestKey } from "./suggest.ts";
@@ -45,8 +46,14 @@ export async function explainRule(root: string, id: string, producers: Producers
   if (rule !== undefined) {
     const definition = renderRule(rule);
     const findings = await findProblems(root, [rule], producers);
-    const lines = sortProblems(findings.problems).map((problem) => `problem: ${renderProblem(problem)}\n`);
-    return { code: findings.failures === "" ? 0 : 2, stdout: definition + lines.join(""), stderr: findings.failures };
+    const status = rule.test === undefined ? "" : `test status: ${testStatus(findings.problems.get("test") ?? [])}\n`;
+    const problems = sortProblems([...findings.problems.values()].flat());
+    const lines = problems.map((problem) => `problem: ${renderProblem(problem)}\n`);
+    return {
+      code: findings.failures === "" ? 0 : 2,
+      stdout: definition + status + lines.join(""),
+      stderr: findings.failures,
+    };
   }
   if (id.length > MAX_DIAGNOSTIC_LENGTH) return error(`unknown rule ${quote(id)}`);
   const suggestion = suggestKey(
@@ -55,6 +62,13 @@ export async function explainRule(root: string, id: string, producers: Producers
   );
   const hint = suggestion === undefined ? "" : ` (did you mean ${quote(suggestion)}?)`;
   return error(`unknown rule ${quote(id)}${hint}`);
+}
+
+function testStatus(problems: readonly Problem[]): string {
+  const statuses = problems.map(({ status, isFlaky }) =>
+    isFlaky === true ? "flaky" : status === "not checked" ? status : "broken",
+  );
+  return ["broken", "flaky", "not checked"].find((status) => statuses.some((other) => other === status)) ?? "tested";
 }
 
 function renderRule(rule: Rule): string {
