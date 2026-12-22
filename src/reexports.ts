@@ -1,5 +1,5 @@
-import { ALL_BUT_DEFAULT, NAMESPACE } from "./compiler.ts";
-import type { Binding } from "./compiler.ts";
+import { ALL_BUT_DEFAULT, NAMESPACE } from "./compiler-facts.ts";
+import type { Binding } from "./compiler-facts.ts";
 import type { Modules, Target } from "./modules.ts";
 
 export interface Stop {
@@ -38,8 +38,9 @@ export function followReexports(
     const bindings = [...exports]
       .filter(([exported]) => name === NAMESPACE || exported !== "default")
       .flatMap(([, binding]) => binding ?? []);
-    return [...bindings, ...stars.map((reference) => ({ reference, name: ALL_BUT_DEFAULT }))]
-      .flatMap((binding) => enter(file, binding, isUnclear));
+    return [...bindings, ...stars.map((reference) => ({ reference, name: ALL_BUT_DEFAULT }))].flatMap((binding) =>
+      enter(file, binding, isUnclear),
+    );
   };
 
   const visitName = (file: string, name: string, isUnclear: boolean): readonly Stop[] => {
@@ -54,7 +55,12 @@ export function followReexports(
     return opaque.flatMap((target) => reach(target, name, isDoubtful));
   };
 
-  const stops = names.flatMap((name) => visit(start, name, false));
-  const certain = new Set(stops.filter(({ isUnclear }) => !isUnclear).map(({ target }) => target.file ?? target.specifier));
+  return dropDoubted(names.flatMap((name) => visit(start, name, false)));
+}
+
+function dropDoubted(stops: readonly Stop[]): readonly Stop[] {
+  const certain = new Set(
+    stops.filter(({ isUnclear }) => !isUnclear).map(({ target }) => target.file ?? target.specifier),
+  );
   return stops.filter(({ target, isUnclear }) => !isUnclear || !certain.has(target.file ?? target.specifier));
 }

@@ -11,8 +11,10 @@ const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies"
 
 export function openPackages(root: string): Packages {
   let manifests: readonly Readonly<Record<string, unknown>>[] | undefined;
-  const readManifests = () => manifests ??= globSync("**/package.json", { cwd: root, exclude: ["**/node_modules", "**/.git"] })
-    .flatMap((path) => readManifest(join(root, path)));
+  const readManifests = () =>
+    (manifests ??= globSync("**/package.json", { cwd: root, exclude: ["**/node_modules", "**/.git"] }).flatMap((path) =>
+      readManifest(join(root, path)),
+    ));
   const isWorkspace = (specifier: string) => {
     const name = packageName(specifier);
     return readManifests().some((manifest) => manifest.name === name);
@@ -22,10 +24,15 @@ export function openPackages(root: string): Packages {
     isKnown: (specifier) => {
       if (isBuiltin(specifier)) return true;
       const name = packageName(specifier);
-      return isWorkspace(specifier) || readManifests().some((manifest) => DEPENDENCY_FIELDS.some((field) => {
-        const dependencies = manifest[field];
-        return isRecord(dependencies) && Object.hasOwn(dependencies, name);
-      }));
+      return (
+        isWorkspace(specifier) ||
+        readManifests().some((manifest) =>
+          DEPENDENCY_FIELDS.some((field) => {
+            const dependencies = manifest[field];
+            return isRecord(dependencies) && Object.hasOwn(dependencies, name);
+          }),
+        )
+      );
     },
   };
 }

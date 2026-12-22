@@ -1,4 +1,4 @@
-type ReadReason =
+export type ReadReason =
   | "has a name that is too long"
   | "is a directory"
   | "is outside the repository"

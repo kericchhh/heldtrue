@@ -11,7 +11,10 @@ You state a promise in plain English and link the evidence for it: a boundary, a
 ```sh
 npm install
 npm test
+npm run verify
 ```
+
+`npm run verify` runs every CI check except the guard, and needs Docker for the security scans.
 
 ## License
 

@@ -3,8 +3,17 @@ import type { Stats } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { RepositoryFiles } from "./links.ts";
 import { ReadError } from "./read-error.ts";
+import type { ReadReason } from "./read-error.ts";
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const READ_FAILURES: ReadonlyMap<unknown, ReadReason> = new Map<unknown, ReadReason>([
+  ["ENAMETOOLONG", "has a name that is too long"],
+  ["EISDIR", "is a directory"],
+  ["ELOOP", "has too many symbolic links"],
+  ["EACCES", "is not permitted to be read"],
+  ["EPERM", "is not permitted to be read"],
+  ["ERR_ENCODING_INVALID_ENCODED_DATA", "is not valid UTF-8"],
+]);
 
 export function diskFiles(root: string): RepositoryFiles {
   let realRoot: string | undefined;
@@ -28,7 +37,9 @@ export function isFile(path: string): boolean {
 export function locateFile(realRoot: string, path: string): string | undefined {
   try {
     const target = realpathSync.native(resolve(realRoot, path));
-    return isInside(realRoot, target) && statSync(target).isFile() ? relative(realRoot, target).split(sep).join("/") : undefined;
+    return isInside(realRoot, target) && statSync(target).isFile()
+      ? relative(realRoot, target).split(sep).join("/")
+      : undefined;
   } catch {
     return undefined;
   }
@@ -70,23 +81,9 @@ function requireRegularFile(stats: Stats): void {
 }
 
 function throwUnlessMissing(cause: unknown): void {
-  if (!(cause instanceof Error && "code" in cause)) throw cause;
-  switch (cause.code) {
-    case "ENOENT":
-    case "ENOTDIR":
-      return;
-    case "ENAMETOOLONG":
-      throw new ReadError("has a name that is too long");
-    case "EISDIR":
-      throw new ReadError("is a directory");
-    case "ELOOP":
-      throw new ReadError("has too many symbolic links");
-    case "EACCES":
-    case "EPERM":
-      throw new ReadError("is not permitted to be read");
-    case "ERR_ENCODING_INVALID_ENCODED_DATA":
-      throw new ReadError("is not valid UTF-8");
-    default:
-      throw cause;
-  }
+  const code = cause instanceof Error && "code" in cause ? cause.code : undefined;
+  if (code === "ENOENT" || code === "ENOTDIR") return;
+  const message = READ_FAILURES.get(code);
+  if (message !== undefined) throw new ReadError(message);
+  throw cause;
 }

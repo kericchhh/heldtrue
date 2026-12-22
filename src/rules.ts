@@ -49,11 +49,19 @@ type FieldReader<Draft, Key> = (draft: Draft, key: Key, field: TomlField) => Res
 const RULE_KEYS = ["promise", "level", ...EVIDENCE_KINDS] as const;
 const BOUNDARY_KEYS = ["from", "cannot-import", "owner", "derived"] as const;
 const DEFAULT_LEVEL: Level = "warn";
-const DOT_SEGMENT_OR_TRAILING_SLASH = /(^|[\\/])\.\.?([\\/]|$)|[\\/]$/;
-const LINE_BREAKS = /[\n\r\v\f\u0085\u2028\u2029]+/g;
+const DOT_SEGMENT_OR_TRAILING_SLASH = /(^|[\\/])\.\.?([\\/]|$)|[\\/]$/u;
+const LINE_BREAKS = /[\n\r\v\f\u0085\u2028\u2029]+/gu;
 
 type RuleKey = (typeof RULE_KEYS)[number];
 type BoundaryKey = (typeof BOUNDARY_KEYS)[number];
+
+const RULE_READERS: Readonly<Record<RuleKey, (field: TomlField) => Result<RuleDraft>>> = {
+  promise: (field) => mapValue(readText(field), (promise) => ({ promise })),
+  level: (field) => mapValue(readLevel(field), (level) => ({ level })),
+  test: (field) => mapValue(readLink(field), (test) => ({ test })),
+  prove: (field) => mapValue(readLink(field), (prove) => ({ prove })),
+  boundary: (field) => mapValue(readBoundary(field), (boundary) => ({ boundary })),
+};
 
 export function parseRules(source: string): Result<readonly Rule[]> {
   const document = readToml(source);
@@ -68,7 +76,7 @@ export function parseRules(source: string): Result<readonly Rule[]> {
 }
 
 export function formatRuleError(file: string, { line, message }: SourceError): string {
-  return `${file}:${line}: ${message}`.replace(LINE_BREAKS, " ");
+  return `${file}:${line}: ${message}`.replaceAll(LINE_BREAKS, " ");
 }
 
 function readRule(field: TomlField): Result<Rule> {
@@ -95,18 +103,7 @@ function completeRule(id: string, line: number, draft: RuleDraft): Result<Rule> 
 }
 
 function readRuleField(draft: RuleDraft, key: RuleKey, field: TomlField): Result<RuleDraft> {
-  switch (key) {
-    case "promise":
-      return mapValue(readText(field), (promise) => ({ ...draft, promise }));
-    case "level":
-      return mapValue(readLevel(field), (level) => ({ ...draft, level }));
-    case "test":
-      return mapValue(readLink(field), (test) => ({ ...draft, test }));
-    case "prove":
-      return mapValue(readLink(field), (prove) => ({ ...draft, prove }));
-    case "boundary":
-      return mapValue(readBoundary(field), (boundary) => ({ ...draft, boundary }));
-  }
+  return mapValue(RULE_READERS[key](field), (part) => ({ ...draft, ...part }));
 }
 
 function readBoundary(field: TomlField): Result<Boundary> {
@@ -128,22 +125,18 @@ function readBoundary(field: TomlField): Result<Boundary> {
 }
 
 function readBoundaryField(draft: BoundaryDraft, key: BoundaryKey, field: TomlField): Result<BoundaryDraft> {
-  switch (key) {
-    case "from":
-      return mapValue(readText(field), (from) => ({ ...draft, from }));
-    case "cannot-import":
-      return mapValue(readTextList(field), (cannotImport) => ({ ...draft, cannotImport }));
-    case "owner":
-    case "derived":
-      return mapValue(readNamedLink(key, field), (link) => ({ ...draft, links: [...draft.links ?? [], link] }));
-  }
+  if (key === "from") return mapValue(readText(field), (from) => ({ ...draft, from }));
+  if (key === "cannot-import") return mapValue(readTextList(field), (cannotImport) => ({ ...draft, cannotImport }));
+  return mapValue(readNamedLink(key, field), (link) => ({ ...draft, links: [...(draft.links ?? []), link] }));
 }
 
 function readNamedLink(key: LinkBoundary["key"], field: TomlField): Result<LinkBoundary> {
   const link = readLink(field);
   if (!link.ok) return link;
   const { file, fragment: name, line } = link.value;
-  return name === undefined ? fail(line, `"${key}" must be a link like "path/to/file#name"`) : succeed({ key, file, name, line });
+  return name === undefined
+    ? fail(line, `"${key}" must be a link like "path/to/file#name"`)
+    : succeed({ key, file, name, line });
 }
 
 function readFields<Draft, Key extends string>(
@@ -216,7 +209,7 @@ function isLevel(value: unknown): value is Level {
 }
 
 function isKebabCase(text: string): boolean {
-  return text.split("-").every((word) => /^[a-z0-9]+$/.test(word));
+  return text.split("-").every((word) => /^[a-z0-9]+$/u.test(word));
 }
 
 function rejectUnknownKey({ key, line }: TomlField, knownKeys: readonly string[]): Result<never> {
