@@ -25,11 +25,15 @@ export const toml = (...lines: string[]) => lines.join("\n") + "\n";
 
 export const cli = join(import.meta.dirname, "../dist/cli.js");
 
-export function invoke(cwd: string, command: string, ...args: string[]) {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8", timeout: 5000 });
-  assert.ifError(result.error);
-  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
-}
+export const invoker =
+  (timeout: number) =>
+  (cwd: string, command: string, ...args: string[]) => {
+    const result = spawnSync(command, args, { cwd, encoding: "utf8", timeout });
+    assert.ifError(result.error);
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+  };
+
+export const invoke = invoker(5000);
 
 export function heldtrue(cwd: string, ...args: string[]) {
   return invoke(cwd, process.execPath, cli, ...args);

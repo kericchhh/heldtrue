@@ -10,7 +10,7 @@ const maxBytes = 4 * 1024 * 1024;
 
 test("checks through a relative symlink close descriptors after success and failure", async () => {
   const root = makeRepository({
-    "rules.toml": toml("[r]", 'promise="p"', 'test="a.ts#é"'),
+    "rules.toml": toml("[r]", 'promise="p"', 'prove="a.ts#é"'),
     "..cache/full": " ".repeat(maxBytes - 2) + "é",
   });
   symlinkSync("..cache/full", join(root, "a.ts"));
@@ -27,7 +27,7 @@ test("checks through a relative symlink close descriptors after success and fail
   assert.deepEqual(
     await checkRepository(alias, verified),
     incomplete(
-      'r rules.toml:3 test "a.ts" cannot be read (is not valid UTF-8) (fix: link to a readable text file in the repository)\n',
+      'r rules.toml:3 prove "a.ts" cannot be read (is not valid UTF-8) (fix: link to a readable text file in the repository)\n',
     ),
   );
   assert.equal(nextDescriptor(), before);
@@ -110,7 +110,7 @@ test("an empty file passes and unreadable evidence gives located errors", async 
 });
 
 test("check reuses shared fragment matches across hundreds of rules", async () => {
-  const rules = Array.from({ length: 400 }, (_, i) => toml(`[rule-${i}]`, 'promise="p"', 'test="shared.ts#undo"'));
+  const rules = Array.from({ length: 400 }, (_, i) => toml(`[rule-${i}]`, 'promise="p"', 'prove="shared.ts#undo"'));
   const root = makeRepository({ "rules.toml": rules.join(""), "shared.ts": "undoAll ".repeat(50_000) + "undo" });
   const start = performance.now();
   assert.deepEqual(await checkRepository(root, verified), pass());

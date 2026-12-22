@@ -34,6 +34,7 @@ interface Production {
 }
 
 export const defaultProducers: Producers = {
+  test: async (context) => (await import("./test-evidence.ts")).createTestProducer()(context),
   boundary: async (context) => (await import("./boundary.ts")).checkBoundaries(context),
 };
 

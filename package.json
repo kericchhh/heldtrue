@@ -36,7 +36,8 @@
     "oxc-parser": "0.164.0",
     "oxlint": "1.99.0",
     "oxlint-tsgolint": "7.1.2000",
-    "prettier": "3.10.3"
+    "prettier": "3.10.3",
+    "vitest": "5.1.2"
   },
   "dependencies": {
     "smol-toml": "1.9.1",

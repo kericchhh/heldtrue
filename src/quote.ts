@@ -1,4 +1,5 @@
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+const SHELL_SAFE = /^[\w./@%+:,-]+$/u;
 export const MAX_DIAGNOSTIC_LENGTH = 60;
 
 export function abbreviate(text: string): string {
@@ -11,6 +12,11 @@ export function quote(text: string): string {
 
 export function quoteInFull(text: string): string {
   return `"${text.replaceAll(/["\\]/gu, "\\$&")}"`;
+}
+
+export function quoteForShell(path: string): string {
+  const argument = path.startsWith("-") ? `./${path}` : path;
+  return SHELL_SAFE.test(argument) ? argument : `'${argument.replaceAll("'", String.raw`'\''`)}'`;
 }
 
 export function escapeControls(text: string): string {

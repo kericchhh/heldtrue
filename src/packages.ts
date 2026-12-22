@@ -7,10 +7,12 @@ export interface Packages {
   readonly isKnown: (specifier: string) => boolean;
 }
 
+export type Manifest = Readonly<Record<string, unknown>>;
+
 const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
 
 export function openPackages(root: string): Packages {
-  let manifests: readonly Readonly<Record<string, unknown>>[] | undefined;
+  let manifests: readonly Manifest[] | undefined;
   const readManifests = () =>
     (manifests ??= globSync("**/package.json", { cwd: root, exclude: ["**/node_modules", "**/.git"] }).flatMap((path) =>
       readManifest(join(root, path)),
@@ -24,15 +26,7 @@ export function openPackages(root: string): Packages {
     isKnown: (specifier) => {
       if (isBuiltin(specifier)) return true;
       const name = packageName(specifier);
-      return (
-        isWorkspace(specifier) ||
-        readManifests().some((manifest) =>
-          DEPENDENCY_FIELDS.some((field) => {
-            const dependencies = manifest[field];
-            return isRecord(dependencies) && Object.hasOwn(dependencies, name);
-          }),
-        )
-      );
+      return isWorkspace(specifier) || readManifests().some((manifest) => lists(manifest, name));
     },
   };
 }
@@ -41,7 +35,14 @@ function packageName(specifier: string): string {
   return specifier.split("/", specifier.startsWith("@") ? 2 : 1).join("/");
 }
 
-function readManifest(path: string): readonly Readonly<Record<string, unknown>>[] {
+export function lists(manifest: Manifest, name: string): boolean {
+  return DEPENDENCY_FIELDS.some((field) => {
+    const dependencies = manifest[field];
+    return isRecord(dependencies) && Object.hasOwn(dependencies, name);
+  });
+}
+
+export function readManifest(path: string): readonly Manifest[] {
   try {
     const manifest: unknown = JSON.parse(readFileSync(path, "utf8"));
     return isRecord(manifest) ? [manifest] : [];
@@ -50,6 +51,6 @@ function readManifest(path: string): readonly Readonly<Record<string, unknown>>[
   }
 }
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+function isRecord(value: unknown): value is Manifest {
   return typeof value === "object" && value !== null;
 }

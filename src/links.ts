@@ -27,7 +27,7 @@ export function linkChecker(files: RepositoryFiles): (key: string, link: Link) =
       cached = readLinked(file, files);
       contents.set(file, cached);
     }
-    const problem = "content" in cached ? findMissingFragment(cached, fragment) : cached;
+    const problem = "content" in cached ? findMissingFragment(cached, key === "test" ? undefined : fragment) : cached;
     return problem && { ...problem, message: `${key} ${quote(file)} ${problem.message}` };
   };
 }
