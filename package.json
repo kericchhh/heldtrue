@@ -23,13 +23,14 @@
     "check:format": "prettier --check --ignore-path .prettierignore .",
     "check:unused": "knip --treat-config-hints-as-errors --no-suppressions",
     "check:duplicates": "jscpd --config .jscpd.json --no-gitignore --fail-on-empty src test scripts",
-    "check:dependencies": "lockfile-lint --type npm --path package-lock.json --validate-https --allowed-hosts npm --validate-integrity-strict --validate-package-names && npm audit && npm audit signatures",
+    "check:dependencies": "lockfile-lint --type npm --path package-lock.json --validate-https --allowed-hosts npm --validate-integrity-strict --validate-package-names --allowed-package-name-aliases \"@jest/react-is-18:react-is\" \"@jest/react-is-19:react-is\" && npm audit && npm audit signatures",
     "check:security": "sh scripts/scan.sh secrets && sh scripts/scan.sh code && sh scripts/scan.sh workflows",
     "check:guard": "node scripts/guard.ts",
     "verify": "npm run typecheck && npm run lint && npm run check:comments && npm run check:format && npm run check:unused && npm run check:duplicates && npm run check:dependencies && npm test && npm run check:security"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
+    "jest": "30.5.2",
     "jscpd": "5.4.4",
     "knip": "6.57.0",
     "lockfile-lint": "5.1.1",
@@ -42,5 +43,9 @@
   "dependencies": {
     "smol-toml": "1.9.1",
     "typescript": "7.1.2"
+  },
+  "overrides": {
+    "glob": "15.0.9",
+    "minimatch": "11.0.21"
   }
 }

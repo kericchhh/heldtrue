@@ -19,7 +19,7 @@ import { checkRepository } from "../src/check.ts";
 import { run } from "../src/run.ts";
 
 const notChecked = "not checked (fix: verify it by hand; heldtrue cannot yet)\n";
-const noRunner = "has no supported runner (fix: add vitest 5 to package.json)\n";
+const noRunner = "has no supported runner (fix: add vitest 5 or jest 30 to package.json)\n";
 const usage = "usage: heldtrue <command>\n\n  check\n  explain <rule>\n";
 
 test("help and argument errors work outside a repository", async () => {
