@@ -14,7 +14,7 @@ test("the import, then the nearest listing inside the repository, chooses an ins
   });
   const root = makeRepository({
     "../package.json": manifest("vitest"),
-    "../vitest.config.js": 'throw new Error("detail");\n',
+    "../vitest.config.js": 'export default { test: { setupFiles: "./gone.js" } };\n',
     "../jest.config.js": 'throw new Error("detail");\n',
     "rules.toml":
       evidence("none", "warn", "packages/none/a.test.js") +
@@ -31,7 +31,9 @@ test("the import, then the nearest listing inside the repository, chooses an ins
     "packages/none/imported.test.ts": passing,
     "packages/both/package.json": manifest("vitest", "jest"),
     "packages/both/a.test.js": bare,
-    "packages/both/imported.test.ts": passing,
+    "packages/both/vite.config.js": "export default { define: { SIDE: '\"both\"' } };\n",
+    "packages/both/imported.test.ts":
+      'import { expect, test } from "vitest";\ntest("defined", () => { expect(SIDE).toBe("both"); });\n',
     "packages/both/nested/package.json": manifest("jest"),
     "packages/both/nested/a.test.js": bare,
     "packages/vitest/package.json": manifest("vitest"),
@@ -62,7 +64,10 @@ test("the import, then the nearest listing inside the repository, chooses an ins
 test("a package without a config of its own runs from the nearest one above it, whichever runner it uses", () => {
   const options = '{ setupFiles: ["./setup.js"] }';
   const own = {
-    vitest: { "package.json": manifest("vitest"), "vite.config.js": `export default { test: ${options} };\n` },
+    vitest: {
+      "package.json": manifest("vitest"),
+      "vite.config.js": `const test = ${options};\nexport default () => ({ test });\n`,
+    },
     jest: { "package.json": '{ "devDependencies": { "jest": "30" }, "jest": { "setupFiles": ["./setup.js"] } }' },
   };
   const decoys = { vitest: "jest.config.js", jest: "vite.config.js" };
@@ -78,6 +83,8 @@ test("a package without a config of its own runs from the nearest one above it, 
       [`near/${name}.config.js`]: config(options),
       "near/setup.js": setup("near"),
       "near/app/package.json": manifest(name),
+      "near/app/vite.config.js":
+        "export default { build: { rolldownOptions: { output: { codeSplitting: { groups: [{ test: /vendor/ }] } } } } };\n",
       "near/app/a.test.js": checks("near"),
       ...Object.fromEntries(Object.entries(own[name]).map(([file, content]) => [`own/${file}`, content])),
       "own/setup.js": setup("own"),

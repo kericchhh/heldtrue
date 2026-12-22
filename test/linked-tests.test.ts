@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  counting,
   describeRunners,
   evidence,
   heldtrueWithRunner,
@@ -17,6 +18,7 @@ const log = (depth: string, name: string) =>
 
 const differences = {
   vitest: {
+    ordering: '{ globalSetup: "./setup.js", fileParallelism: false, sequence: { shuffle: true } }',
     project: (name: string) => `{ test: { name: "${name}", setupFiles: "./${name}.js" } }`,
     writing: '{ reporters: ["json"], outputFile: "report.json" }',
     storing:
@@ -30,6 +32,7 @@ export default new Storage();
 `,
   },
   jest: {
+    ordering: '{ globalSetup: "./setup.js", randomize: true }',
     project: (name: string) => `{ displayName: "${name}", setupFiles: ["./${name}.js"] }`,
     writing: '{ collectCoverage: true, cacheDirectory: "<rootDir>/.cache", reporters: ["<rootDir>/reporter.cjs"] }',
     storing:
@@ -44,7 +47,7 @@ exports.testPathForConsistencyCheck = "a.test.js";
 
 describeRunners((runner) => {
   const { name, imports, exports, config } = runner;
-  const { project, writing, storing, storage } = differences[name];
+  const { ordering, project, writing, storing, storage } = differences[name];
 
   test("a link covers exactly the tests it names and a failure follows the rule level", () => {
     const root = runnerRepository(name, {
@@ -97,7 +100,7 @@ test(\`keeps \${1 + 1} items\`, () => {});
     assert.deepEqual(heldtrueWithRunner(root, "check"), expected);
   });
 
-  test("each package runs its linked files in one call and explain runs only its own rule", () => {
+  test("each package runs its linked files in two equal calls and explain runs only its own rule", () => {
     const root = runnerRepository(name, {
       "rules.toml":
         evidence("whole", "warn", "packages/a/cart.test.js") +
@@ -105,18 +108,23 @@ test(\`keeps \${1 + 1} items\`, () => {});
         evidence("other", "block", "packages/a/api.test.js") +
         evidence("second", "warn", "packages/b/src/b.test.js"),
       "packages/a/package.json": "{}",
-      [`packages/a/${name}.config.js`]: config('{ globalSetup: "./setup.js" }'),
+      [`packages/a/${name}.config.js`]: config(ordering),
       "packages/a/setup.js": `${log("../../..", "call a")}${exports} () => {};\n`,
       "packages/a/cart.test.js": `${imports("expect, test")}${log("../../..", "cart")}test("undo", () => { expect(1).toBe(2); });\n`,
-      "packages/a/api.test.js": `${imports("test")}${log("../../..", "api")}test("fine", () => {});\n`,
+      "packages/a/api.test.js": `${imports("test")}${counting("../../..")}test.each([1, 2, 3, 4, 5, 6, 7, 8])("fine %i", (id) => {
+  appendFileSync("../../../log", "api " + id + "\\n");
+});
+`,
       "packages/a/old/cart.test.js": log("../../..", "unlinked"),
       "packages/b/package.json": manifest(name),
-      "packages/b/src/b.test.js": `${imports("test")}test("b", () => { throw new Error("detail"); });\n`,
+      "packages/b/src/b.test.js": `${imports("test")}${counting("../../..")}test("b", failsOn("b", 2));\n`,
     });
     const takeLog = () => {
-      const lines = readFileSync(join(root, "../log"), "utf8").trimEnd().split("\n").toSorted();
+      const lines = readFileSync(join(root, "../log"), "utf8").trimEnd().split("\n");
       rmSync(join(root, "../log"));
-      return lines;
+      const first = lines.slice(0, lines.length / 2);
+      assert.deepEqual(lines, [...first, ...first]);
+      return first.toSorted();
     };
     const failed = (id: string, line: number) =>
       `warn ${id} rules.toml:${line} test "packages/a/cart.test.js" failed "undo" ` +
@@ -126,16 +134,16 @@ test(\`keeps \${1 + 1} items\`, () => {});
       pass(
         failed("whole", 4) +
           failed("named", 8) +
-          'warn second rules.toml:16 test "packages/b/src/b.test.js" failed "b" ' +
+          'warn second rules.toml:16 test "packages/b/src/b.test.js" flaky "b" ' +
           rerun(runner, "src/b.test.js", "packages/b"),
       ),
     );
-    assert.deepEqual(takeLog(), ["api", "call a", "cart"]);
+    assert.deepEqual(takeLog(), [...Array.from({ length: 8 }, (_, index) => `api ${index + 1}`), "call a", "cart"]);
     assert.deepEqual(
       heldtrueWithRunner(root, "explain", "named"),
       pass(
         "named\ndefined: rules.toml:5\npromise: p\nlevel: warn\ntest: packages/a/cart.test.js#undo\n" +
-          `problem: ${failed("named", 8)}`,
+          `test status: broken\nproblem: ${failed("named", 8)}`,
       ),
     );
     assert.deepEqual(takeLog(), ["call a", "cart"]);

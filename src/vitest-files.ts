@@ -2,9 +2,13 @@ import { createRequire } from "node:module";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type * as VitestNode from "vitest/node";
-import type { ModuleReport, TestReport } from "./test-call.ts";
+import type { ModuleReport, TestReport } from "./linked-call.ts";
+import { compareText } from "./report.ts";
 
-const SNAPSHOTS = fileURLToPath(new URL(`test-snapshots${extname(import.meta.filename)}`, import.meta.url));
+const SNAPSHOTS = fileURLToPath(import.meta.resolve("./linked-snapshots.ts")).replace(
+  /\.ts$/u,
+  extname(import.meta.filename),
+);
 const OBSOLETE = "Obsolete snapshots found when no snapshot update is expected.";
 const OPTIONS: VitestNode.CliOptions = {
   watch: false,
@@ -14,6 +18,8 @@ const OPTIONS: VitestNode.CliOptions = {
   browser: { screenshotFailures: false },
   attachmentsDir: "node_modules/.vitest-attachments",
   cache: false,
+  fsModuleCache: false,
+  sequence: { seed: 1 },
   bail: 0,
   passWithNoTests: false,
   dangerouslyIgnoreUnhandledErrors: false,
@@ -32,13 +38,21 @@ export async function runFiles(files: readonly string[]): Promise<readonly Modul
     config.snapshotEnvironment = config.experimental.viteModuleRunner === false ? SNAPSHOTS : `${SNAPSHOTS}?inline`;
   }
   const specifications = await vitest.globTestSpecifications();
-  const runnable = specifications.filter(({ moduleId, pool }) => linked.has(moduleId) && pool !== "typescript");
-  if (runnable.length === 0) return [];
+  const selected = specifications.filter(({ moduleId, pool }) => linked.has(moduleId) && pool !== "typescript");
+  const isCustom = ({ project }: VitestNode.TestSpecification) => project.config.runner !== undefined;
+  const custom = selected.filter(isCustom).map(({ moduleId }): ModuleReport => {
+    return { file: linked.get(moduleId) ?? "", status: "custom runner", tests: [] };
+  });
+  const runnable = selected.filter((specification) => !isCustom(specification));
+  if (runnable.length === 0) return custom;
   const { testModules, unhandledErrors } = await vitest.runTestSpecifications(runnable);
   if (unhandledErrors.length > 0) throw new Error("stray error");
   if (testModules.some((testModule) => !testModule.ok())) process.exitCode = 0;
   await vitest.close();
-  return testModules.map((testModule) => reportModule(testModule, linked.get(testModule.moduleId) ?? ""));
+  const reports = testModules
+    .toSorted((a, b) => compareText(a.project.name, b.project.name))
+    .map((testModule) => reportModule(testModule, linked.get(testModule.moduleId) ?? ""));
+  return [...custom, ...reports];
 }
 
 function isVitestNode(api: unknown): api is typeof VitestNode {
@@ -75,7 +89,8 @@ function reportTest(test: VitestNode.TestCase): TestReport {
   const { path, isInErroredSuite } = locate(test);
   if (state === "failed") return { path, outcome: state };
   if (isInErroredSuite || state === "pending") return { path, outcome: "errored" };
-  return { path, outcome: state === "passed" && test.options.fails === true ? "inverted" : state };
+  if (state === "passed" && test.options.fails === true) return { path, outcome: "inverted" };
+  return { path, outcome: test.diagnostic()?.flaky === true ? "flaky" : state };
 }
 
 function locate({ name, parent }: VitestNode.TestCase | VitestNode.TestSuite) {

@@ -5,7 +5,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type * as Jest from "jest";
 import { recordCircus, usesDefaults } from "./jest-circus.ts";
 import type { CircusModule, CircusRun, Runners } from "./jest-circus.ts";
-import type { ModuleReport } from "./test-call.ts";
+import type { ModuleReport } from "./linked-call.ts";
+import { compareText } from "./report.ts";
 
 type RunCli = typeof Jest.runCLI;
 type Results = Awaited<ReturnType<RunCli>>["results"];
@@ -20,6 +21,15 @@ interface Core {
 interface JestConfig {
   readonly defaults: { readonly cacheDirectory: string };
   readonly readConfigs: (...options: Parameters<RunCli>) => Promise<{ readonly configs: readonly Runners[] }>;
+}
+
+interface QueuedTest {
+  readonly path: string;
+  readonly context: { readonly config: { readonly id: string; readonly displayName?: { readonly name: string } } };
+}
+
+interface SequencerModule {
+  readonly default: { readonly prototype: object };
 }
 
 const SETTLE_MS = 1000;
@@ -37,6 +47,7 @@ const OPTIONS = {
   reporters: [],
   testResultsProcessor: "",
   collectCoverage: false,
+  cache: false,
 };
 
 export async function runFiles(files: readonly string[]): Promise<readonly ModuleReport[]> {
@@ -50,9 +61,14 @@ export async function runFiles(files: readonly string[]): Promise<readonly Modul
     testRunner: fromConfig.resolve("jest-circus/runner"),
   };
   const circus: unknown = fromConfig(defaults.testRunner);
-  if (!isCore(core) || !isConfig(config) || !isCircus(circus)) throw new Error("jest has an unknown shape");
+  const testSequencer = fromConfig.resolve("@jest/test-sequencer");
+  const sequencer: unknown = fromConfig(testSequencer);
+  if (!isCore(core) || !isConfig(config) || !isCircus(circus) || !isSequencer(sequencer)) {
+    throw new Error("jest has an unknown shape");
+  }
+  Object.assign(sequencer.default.prototype, { sort: sortTests, cacheResults: () => undefined });
   const runs = recordCircus(circus, defaults);
-  const argv = { ...OPTIONS, _: [...files], $0: "jest", cacheDirectory: config.defaults.cacheDirectory };
+  const argv = { ...OPTIONS, _: [...files], $0: "jest", testSequencer, cacheDirectory: config.defaults.cacheDirectory };
   const { results } = await core.runCLI(argv, [cwd]);
   if (runs.some(({ hasStrayError }) => hasStrayError)) throw new Error("stray error");
   const reports = reportFiles(new Map(files.map((file) => [resolve(file), file])), results.testResults, runs);
@@ -102,12 +118,22 @@ function requireBeside(require: NodeJS.Require, name: string): NodeJS.Require {
   return createRequire(require.resolve(name));
 }
 
+function sortTests(tests: readonly QueuedTest[]): readonly QueuedTest[] {
+  const key = ({ path, context: { config } }: QueuedTest) =>
+    JSON.stringify([path, config.displayName?.name, config.id]);
+  return tests.toSorted((a, b) => compareText(key(a), key(b)));
+}
+
 function isCore(module: unknown): module is Core {
   return typeof module === "object" && module !== null && "runCLI" in module && "SearchSource" in module;
 }
 
 function isConfig(module: unknown): module is JestConfig {
   return typeof module === "object" && module !== null && "readConfigs" in module && "defaults" in module;
+}
+
+function isSequencer(module: unknown): module is SequencerModule {
+  return typeof module === "object" && module !== null && "default" in module;
 }
 
 function isCircus(module: unknown): module is CircusModule {

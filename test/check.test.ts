@@ -60,7 +60,7 @@ test("check reports every broken link and explain works beside them", () => {
     heldtrue(root, "explain", "a"),
     pass(
       "a\ndefined: rules.toml:6\npromise: p\nlevel: block\n" +
-        "test: gone.ts\nprove: a.ts/b\n" +
+        "test: gone.ts\nprove: a.ts/b\ntest status: broken\n" +
         gone.map((line) => `problem: ${line}`).join(""),
     ),
   );
@@ -68,7 +68,7 @@ test("check reports every broken link and explain works beside them", () => {
     heldtrue(root, "explain", "z"),
     pass(
       "z\ndefined: rules.toml:1\npromise: p\nlevel: warn\n" +
-        `test: a.ts#undo\nprove: a.ts#redo\nproblem: ${redo}problem: ${unchecked}`,
+        `test: a.ts#undo\nprove: a.ts#redo\ntest status: not checked\nproblem: ${redo}problem: ${unchecked}`,
     ),
   );
 });
@@ -140,7 +140,7 @@ test("nested commands use the nearest rules file and explain only the requested 
   );
   const full = pass(
     "undo\ndefined: rules.toml:1\npromise: Restore state\nlevel: block\ntest: src/tests/history.ts#restores\n" +
-      "prove: src/history.ts#undo\nboundary: ui cannot import pg, db\n" +
+      "prove: src/history.ts#undo\nboundary: ui cannot import pg, db\ntest status: not checked\n" +
       imports.map((line) => `problem: undo ${line}`).join("") +
       `problem: undo rules.toml:5 prove ${notChecked}` +
       `problem: undo rules.toml:6 test "src/tests/history.ts" ${noRunner}`,
@@ -156,7 +156,7 @@ test("nested commands use the nearest rules file and explain only the requested 
   assert.deepEqual(
     heldtrue(cwd, "explain", "2024"),
     pass(
-      "2024\ndefined: rules.toml:10\npromise: Year\nlevel: warn\ntest: .hidden/ok.ts\n" +
+      "2024\ndefined: rules.toml:10\npromise: Year\nlevel: warn\ntest: .hidden/ok.ts\ntest status: not checked\n" +
         `problem: 2024 rules.toml:12 test ".hidden/ok.ts" ${noRunner}`,
     ),
   );

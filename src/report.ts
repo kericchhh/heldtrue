@@ -10,6 +10,7 @@ export interface Problem {
   readonly line: number;
   readonly message: string;
   readonly fix: string;
+  readonly isFlaky?: boolean;
 }
 
 const MAX_LINES = 20;
