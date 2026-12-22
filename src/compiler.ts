@@ -1,18 +1,21 @@
+import { readFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import {
   canHaveModifiers, isAccessExpression, isArrayLiteralExpression, isAsExpression, isAssignmentOperator, isAwaitExpression,
-  isBinaryExpression, isBindingElement, isCallExpression, isDeleteExpression, isExportAssignment, isExportDeclaration,
-  isExternalModuleReference, isForInStatement, isForOfStatement, isIdentifier, isImportDeclaration, isImportEqualsDeclaration,
-  isImportTypeNode, isLiteralTypeNode, isNamedExports, isNamespaceExport, isNamespaceImport, isNonNullExpression,
-  isNumericLiteral, isObjectLiteralExpression, isParenthesizedExpression, isPostfixUnaryExpression, isPrefixUnaryExpression,
-  isPropertyAccessExpression, isPropertyAssignment, isQualifiedName, isSatisfiesExpression, isShorthandPropertyAssignment, isSpreadAssignment, isSpreadElement,
+  isBinaryExpression, isBindingElement, isBlock, isCallExpression, isDeleteExpression, isExportAssignment, isExportDeclaration,
+  isExternalModuleReference, isForInStatement, isForOfStatement, isFunctionDeclaration, isExpressionStatement, isGetAccessorDeclaration,
+  isIdentifier, isImportDeclaration, isImportEqualsDeclaration, isImportTypeNode, isLiteralTypeNode, isMethodDeclaration, isNamedExports,
+  isNamespaceExport, isNamespaceImport, isNonNullExpression, isNumericLiteral, isObjectBindingPattern, isObjectLiteralExpression,
+  isParenthesizedExpression, isPostfixUnaryExpression, isPrefixUnaryExpression, isPropertyAccessExpression, isPropertyAssignment,
+  isPropertyDeclaration, isQualifiedName, isSatisfiesExpression, isShorthandPropertyAssignment, isSourceFile, isSpreadAssignment, isSpreadElement,
   isStringLiteralLikeNode, isTypeAssertion, isVariableDeclaration, isVariableStatement, SyntaxKind,
 } from "typescript7/ast";
 import type {
   AccessExpression, BindingName, EntityName, ImportClause, ImportDeclaration, NamedExportBindings, Node, SourceFile,
 } from "typescript7/ast";
 import { API, JsxEmit, ModuleKind, ModuleResolutionKind, ScriptTarget, SymbolFlags, TypeFlags } from "typescript7/sync";
-import type { Checker, ModuleResolver, ParsedCommandLine, Program, RetainedSourceFile, Symbol, Type } from "typescript7/sync";
+import type { Checker, ModuleResolver, ParsedCommandLine, Program, Symbol, Type } from "typescript7/sync";
 import { isFile, isInside } from "./repository.ts";
 
 export const NAMESPACE = "*";
@@ -43,6 +46,18 @@ export interface ModuleFacts {
   readonly hasUnknownNames: boolean;
 }
 
+export interface Computation {
+  readonly line: number;
+  readonly reads: readonly string[];
+  readonly uses: readonly Binding[];
+}
+
+export interface Exported {
+  readonly ownName: string;
+  readonly names: readonly string[];
+  readonly reads: readonly string[];
+}
+
 export interface Resolution {
   readonly path: string | undefined;
   readonly isAlias: boolean;
@@ -63,8 +78,11 @@ export interface ModuleLink {
 export type FindChanges = (ownerFile: string, name: string) => readonly Change[] | undefined;
 
 export interface Compiler {
+  readonly requireProject: (path: string) => void;
   readonly read: (path: string) => ModuleFacts;
   readonly resolve: (fromPath: string, reference: Reference) => Resolution;
+  readonly findExported: (path: string, name: string) => Exported | undefined;
+  readonly findComputations: (path: string, name: string) => readonly Computation[];
   readonly openProgram: (files: readonly string[], links: readonly ModuleLink[]) => FindChanges;
   readonly close: () => void;
 }
@@ -73,6 +91,8 @@ interface Project {
   readonly files: ReadonlySet<string>;
   readonly aliases: readonly Alias[];
   readonly resolver: ModuleResolver;
+  readonly resolved: Map<string, string | undefined>;
+  readonly failure?: Error;
 }
 
 interface Alias {
@@ -80,6 +100,7 @@ interface Alias {
   readonly targets: readonly string[];
 }
 
+type ExportedValue = readonly [name: string, value: Node];
 type Locals = ReadonlyMap<string, Binding>;
 
 interface Value {
@@ -113,6 +134,8 @@ const MUTATING_FUNCTIONS: Readonly<Partial<Record<string, readonly string[]>>> =
 };
 const COLLECTION = /^(Readonly|Weak)?(Map|Set)$|Array$/;
 const LIBRARY_FILE = /\/lib\.[^/]+\.d\.ts$/;
+const MEASURES = ["length", "size"];
+const MAY_HIDE_NAMES = /[\\\0]/;
 const IMPORT_WORD = /\b(import|require|from|exports)\b/;
 
 export function openCompiler(root: string): Compiler {
@@ -123,6 +146,7 @@ export function openCompiler(root: string): Compiler {
     resolver: api.createModuleResolver({
       allowJs: true, module: ModuleKind.ESNext, moduleResolution: ModuleResolutionKind.Bundler,
     }),
+    resolved: new Map(),
   };
   const projects = new Map<string, readonly Project[]>();
 
@@ -134,7 +158,7 @@ export function openCompiler(root: string): Compiler {
     const aliases = readAliases(parsed.options, dirname(config));
     const paths = Object.fromEntries(aliases.map(({ pattern, targets }) => [pattern, [...targets]]));
     return [
-      { files: new Set(parsed.fileNames), aliases, resolver: api.createModuleResolver({ ...parsed.options, paths }) },
+      { files: new Set(parsed.fileNames), aliases, resolver: api.createModuleResolver({ ...parsed.options, paths }), resolved: new Map() },
       ...references.flatMap((reference) => load(reference, seen)),
     ];
   };
@@ -142,7 +166,12 @@ export function openCompiler(root: string): Compiler {
     const known = projects.get(directory);
     if (known !== undefined) return known;
     const config = CONFIG_NAMES.map((name) => join(directory, name)).find(isFile);
-    const loaded = config === undefined ? [] : load(config, new Set());
+    let loaded: readonly Project[] = [];
+    try {
+      if (config !== undefined) loaded = load(config, new Set());
+    } catch (cause) {
+      loaded = [{ ...defaults, failure: cause instanceof Error ? cause : new Error(String(cause)) }];
+    }
     projects.set(directory, loaded);
     return loaded;
   };
@@ -153,39 +182,53 @@ export function openCompiler(root: string): Compiler {
       directory = dirname(directory);
       const nearby = projectsIn(directory);
       const owner = nearby.find(({ files }) => files.has(path));
-      if (owner !== undefined) return [owner, defaults];
+      if (owner !== undefined) return [owner, ...candidates.filter(({ failure }) => failure), defaults];
       candidates.push(...nearby);
     }
     return [...candidates, defaults];
   };
+  const resolveAll = ({ resolver, resolved }: Project, directory: string, references: readonly Reference[]) => {
+    const pending = references.filter((reference) => !resolved.has(keyOf(directory, reference)));
+    const results = api.batch(...pending.map((reference) => resolver.resolveModuleName.gen(reference.specifier, directory, modeOf(reference))));
+    for (const [index, reference] of pending.entries()) {
+      resolved.set(keyOf(directory, reference), results[index]?.resolvedModule?.resolvedFileName);
+    }
+  };
+
+  const readSource = (path: string): SourceFile => readable(root, path, () => api.createSourceFileFromFile(path)).sourceFile;
 
   return {
-    read: (path) => {
-      projectsFor(path);
-      const retained = openSource(api, root, path);
-      try {
-        return readFacts(retained.sourceFile);
-      } finally {
-        retained.dispose();
-      }
+    requireProject: (path) => {
+      for (const { failure } of projectsFor(path)) if (failure) throw failure;
     },
-    resolve: (fromPath, { specifier, isRequire }) => {
-      const mode = isRequire ? ModuleKind.CommonJS : ModuleKind.ESNext;
+    read: (path) => {
+      const [project = defaults] = projectsFor(path);
+      const facts = readFacts(readSource(path));
+      resolveAll(project, dirname(path), facts.imports.flatMap(({ reference }) => reference ?? []));
+      return facts;
+    },
+    findExported: (path, name) => readExported(readSource(path), name),
+    findComputations: (path, name) => {
+      const text = readable(root, path, () => readFileSync(path, "utf8"));
+      return text.includes(name) || MAY_HIDE_NAMES.test(text) ? readComputations(readSource(path), name) : [];
+    },
+    resolve: (fromPath, reference) => {
+      const { specifier } = reference;
       const candidates = projectsFor(fromPath);
-      for (const { resolver } of candidates) {
-        const { resolvedModule } = resolver.resolveModuleName(specifier, dirname(fromPath), mode);
-        if (resolvedModule !== undefined) return { path: resolvedModule.resolvedFileName, isAlias: false };
+      for (const project of candidates) {
+        resolveAll(project, dirname(fromPath), [reference]);
+        const path = project.resolved.get(keyOf(dirname(fromPath), reference));
+        if (path !== undefined) return { path, isAlias: false };
       }
       const matches = candidates.flatMap(({ aliases }) => aliases)
         .map(({ pattern, targets }) => ({ pattern, targets, rest: matchAlias(pattern, specifier) }));
       const path = matches.flatMap(({ targets, rest }) => rest === undefined ? [] : targets.map((target) => target.replace("*", () => rest))).find(isFile);
-      return { path, isAlias: matches.some(({ pattern, rest }) => pattern !== "*" && rest !== undefined) };
+      return { path, isAlias: (candidates.some(({ failure }) => failure) && !isBuiltin(specifier)) || matches.some(({ pattern, rest }) => pattern !== "*" && rest !== undefined) };
     },
     openProgram: (files, links) => {
-      const keyOf = (directory: string, { specifier, isRequire }: Reference) => JSON.stringify([directory, specifier, isRequire]);
       const resolutions = new Map(links.map(({ from, reference, to }) => {
         const containingDirectory = dirname(join(root, from));
-        const resolutionMode = reference.isRequire ? ModuleKind.CommonJS as const : ModuleKind.ESNext as const;
+        const resolutionMode = modeOf(reference);
         const result = { resolvedFileName: to && join(root, to) };
         return [keyOf(containingDirectory, reference), { moduleName: reference.specifier, containingDirectory, resolutionMode, result }];
       }));
@@ -201,9 +244,17 @@ export function openCompiler(root: string): Compiler {
   };
 }
 
-function openSource(api: API, root: string, path: string): RetainedSourceFile {
+function keyOf(directory: string, { specifier, isRequire }: Reference): string {
+  return JSON.stringify([directory, specifier, isRequire]);
+}
+
+function modeOf({ isRequire }: Reference) {
+  return isRequire ? ModuleKind.CommonJS as const : ModuleKind.ESNext as const;
+}
+
+function readable<T>(root: string, path: string, read: () => T): T {
   try {
-    return api.createSourceFileFromFile(path);
+    return read();
   } catch (cause) {
     throw new Error(`${relative(root, path)} cannot be read`, { cause });
   }
@@ -241,19 +292,127 @@ function readFacts(source: SourceFile): ModuleFacts {
   return { imports, required, hasUnknownNames: source.externalModuleIndicator === undefined, ...readExports(source) };
 }
 
+function readComputations(source: SourceFile, name: string): readonly Computation[] {
+  const locals = readLocals(source.statements);
+  return descendants(source).flatMap((node) => {
+    const nodes = computedParts(node, name).flatMap(descendants);
+    if (nodes.length === 0) return [];
+    return [{
+      line: lineOf(source, node),
+      reads: nodes.flatMap(readProperty),
+      uses: nodes.flatMap((part) => isIdentifier(part) && (isPropertyAccessExpression(part.parent) || isQualifiedName(part.parent))
+        ? [] : readBinding(part, locals) ?? []),
+    }];
+  });
+}
+
+function readExported(source: SourceFile, name: string): Exported | undefined {
+  const locals = source.statements.flatMap((statement): readonly Node[] =>
+    isVariableStatement(statement) ? statement.declarationList.declarations : isFunctionDeclaration(statement) ? [statement] : []);
+  const scripted = source.externalModuleIndicator === undefined ? locals.map((local) => [localName(local) ?? "", local] as const) : [];
+  const matching = [...source.statements.flatMap(exportedValues), ...scripted]
+    .filter(([exported, value]) => exported === name || localName(value) === name);
+  if (matching.length === 0) return undefined;
+  const parts = matching.flatMap(([, value]) => {
+    const local = localName(value);
+    if (local === undefined) return isPlainRead(value) ? [] : [value];
+    return locals.flatMap((declaration) => computedParts(declaration, local));
+  });
+  const ownName = name === "default" ? matching.flatMap(([, value]) => localName(value) ?? []).join() : name;
+  return { ownName, names: matching.map(([exported]) => exported), reads: ownName === "" ? [] : parts.flatMap(descendants).flatMap(readProperty) };
+}
+
+function localName(value: Node): string | undefined {
+  if (isIdentifier(value)) return value.text;
+  return isVariableDeclaration(value) || isFunctionDeclaration(value) ? nameText(value.name) ?? "" : undefined;
+}
+
+function exportedValues(statement: Node): readonly ExportedValue[] {
+  if (isExportDeclaration(statement)) {
+    const { exportClause } = statement;
+    return exportClause && isNamedExports(exportClause)
+      ? exportClause.elements.map(({ name, propertyName }) => [name.text, propertyName ?? name]) : [];
+  }
+  if (isExportAssignment(statement)) return membersOf(statement.expression);
+  if (isExpressionStatement(statement) && isBinaryExpression(statement.expression)) {
+    const { left, right } = statement.expression;
+    if (isModuleExports(left)) return membersOf(right);
+    const name = isAccessExpression(left) && (isNamed(left.expression, "exports") || isModuleExports(left.expression)) ? accessedName(left) : undefined;
+    return name === undefined ? [] : [[name, right]];
+  }
+  const names = declaredExports(statement);
+  if (isFunctionDeclaration(statement)) return names.map((name) => [name, statement]);
+  if (!isVariableStatement(statement) || names.length === 0) return [];
+  return statement.declarationList.declarations.flatMap((declaration) => boundNames(declaration.name).map((name) => [name, declaration] as const));
+}
+
+function membersOf(value: Node): readonly ExportedValue[] {
+  if (!isObjectLiteralExpression(value)) return [["default", value]];
+  return value.properties.flatMap((property) => {
+    if (isSpreadAssignment(property)) return [];
+    const name = nameText(property.name);
+    if (name === undefined) return [];
+    return [[name, isPropertyAssignment(property) ? property.initializer : isShorthandPropertyAssignment(property) ? property.name : property] as const];
+  });
+}
+
+function isModuleExports(node: Node): boolean {
+  return isAccessExpression(node) && isNamed(node.expression, "module") && accessedName(node) === "exports";
+}
+
+function computedParts(node: Node, name: string): readonly Node[] {
+  if (isFunctionDeclaration(node) || isMethodDeclaration(node) || isGetAccessorDeclaration(node)) {
+    return node.body && nameText(node.name) === name ? [...node.parameters, node.body] : [];
+  }
+  if (!(isVariableDeclaration(node) || isPropertyAssignment(node) || isPropertyDeclaration(node)) || nameText(node.name) !== name) return [];
+  const block = node.parent.parent.parent;
+  const assigning = isVariableDeclaration(node) && (isBlock(block) || isSourceFile(block))
+    ? block.statements.filter((statement) => descendants(statement).some((child) => isBinaryExpression(child) && isNamed(child.left, name)
+      && isAssignmentOperator(child.operatorToken.kind) && !(child.operatorToken.kind === SyntaxKind.EqualsToken && isPlainRead(child.right))))
+    : [];
+  return [...(node.initializer === undefined || isPlainRead(node.initializer) ? [] : [node.initializer]), ...assigning];
+}
+
+function isPlainRead(node: Node): boolean {
+  return isWrapper(node) ? isPlainRead(node.expression) : isAccessExpression(node);
+}
+
+function readProperty(node: Node): readonly string[] {
+  let name: string | undefined;
+  if (isBindingElement(node) && isObjectBindingPattern(node.parent) && !node.dotDotDotToken) {
+    name = nameText(node.propertyName ?? node.name);
+  } else if (isAccessExpression(node) && !(isCallExpression(node.parent) && node.parent.expression === node)) {
+    const isGlobal = isIdentifier(node.expression) && node.expression.text in globalThis;
+    name = isGlobal ? undefined : nameText(isPropertyAccessExpression(node) ? node.name : node.argumentExpression);
+  }
+  return name === undefined || MEASURES.includes(name) ? [] : [name];
+}
+
+function nameText(node: Node | undefined): string | undefined {
+  return node && (isIdentifier(node) || isStringLiteralLikeNode(node)) ? node.text : undefined;
+}
+
+function descendants(root: Node): readonly Node[] {
+  const nodes = [root];
+  for (const node of nodes) {
+    node.forEachChild((child) => {
+      nodes.push(child);
+    });
+  }
+  return nodes;
+}
+
+function lineOf(source: SourceFile, node: Node): number {
+  return source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+}
+
 function readImports(source: SourceFile): { readonly imports: readonly ImportFact[]; readonly usesExports: boolean } {
   const imports: ImportFact[] = [];
   let usesExports = false;
-  const pending: Node[] = source.statements.filter(({ pos, end }) => IMPORT_WORD.test(source.text.slice(pos, end)));
-  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+  for (const node of source.statements.filter(({ pos, end }) => IMPORT_WORD.test(source.text.slice(pos, end))).flatMap(descendants)) {
     usesExports ||= isNamed(node, "exports");
     const found = readImport(node);
-    if (found !== undefined) {
-      imports.push({ ...found, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1 });
-    }
-    node.forEachChild((child) => {
-      pending.push(child);
-    });
+    if (found !== undefined) imports.push({ ...found, line: lineOf(source, node) });
   }
   return { imports, usesExports };
 }
@@ -404,16 +563,8 @@ function findChanges(
   return files.filter((file) => file !== ownerFile).flatMap((file) => {
     const source = program.getSourceFile(join(root, file));
     if (source === undefined) return [];
-    const nodes: Node[] = [];
-    const pending: Node[] = [source];
-    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-      if (touchedObjects(node).length > 0) nodes.push(node);
-      node.forEachChild((child) => {
-        pending.push(child);
-      });
-    }
-    return findChanged(nodes).map(({ node, isUnclear }) =>
-      ({ file, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, isUnclear }));
+    const nodes = descendants(source).filter((node) => touchedObjects(node).length > 0);
+    return findChanged(nodes).map(({ node, isUnclear }) => ({ file, line: lineOf(source, node), isUnclear }));
   });
 }
 
@@ -494,7 +645,7 @@ function changeFinder(
       const parent = traceBinding(declaration.parent.parent);
       if (declaration.dotDotDotToken !== undefined) return parent?.owned && { ...parent, owned: "copy" };
       const key = declaration.propertyName ?? declaration.name;
-      const value = member(parent, key && (isIdentifier(key) || isStringLiteralLikeNode(key)) ? key.text : undefined);
+      const value = member(parent, nameText(key));
       const mayDefault = value && declaration.initializer
         && (isUntyped(value.type) || checker.getNonNullableType(value.type).id !== value.type.id);
       return mayDefault ? { ...value, isUnclear: true } : value;

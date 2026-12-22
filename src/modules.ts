@@ -40,6 +40,7 @@ export function isCode(file: string): boolean {
 export function openModules(root: string, compiler: Compiler, packages: Packages): Modules {
   const facts = new Map<string, ModuleFacts>();
   const targets = new Map<string, Target>();
+  const located = new Map<string, Pick<Target, "file" | "declaration">>();
   const starredNames = new Map<string, StarredNames>();
 
   const read = (file: string): ModuleFacts => {
@@ -60,6 +61,14 @@ export function openModules(root: string, compiler: Compiler, packages: Packages
     return resolution.path === undefined && RELATIVE.test(specifier) && isFile(literal) ? { ...resolution, path: literal } : resolution;
   };
 
+  const locateSource = (path: string) => {
+    const known = located.get(path);
+    if (known !== undefined) return known;
+    const found = { file: locateFile(root, findSource(path)), declaration: locateFile(root, path) };
+    located.set(path, found);
+    return found;
+  };
+
   const resolve = (file: string, reference: Reference): Target => {
     const { specifier, isRequire } = reference;
     const key = JSON.stringify([file, specifier, isRequire]);
@@ -71,7 +80,7 @@ export function openModules(root: string, compiler: Compiler, packages: Packages
       : written;
     const target = path === undefined
       ? { specifier, isMissing: isAlias || isUnfollowed(specifier) }
-      : { specifier, isMissing: false, file: locateFile(root, findSource(path)), declaration: locateFile(root, path) };
+      : { specifier, isMissing: false, ...locateSource(path) };
     targets.set(key, target);
     return target;
   };
