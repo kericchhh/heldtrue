@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { openParser } from "../compiler/parser.ts";
-import type { Link } from "../rules/rules.ts";
+import type { Link, LinkKind } from "../rules/rules.ts";
 import { remember } from "../shared/remember.ts";
 import { isFile } from "../shared/repository.ts";
 import { unifyLines } from "../shared/unify-lines.ts";
@@ -10,10 +10,8 @@ import { NOTHING_SELECTED, selectTests } from "./named-tests.ts";
 import { selectSnapshots } from "./snapshots.ts";
 import type { Versions } from "./snapshots.ts";
 
-export const LINK_KINDS = ["test", "prove"] as const;
-
 export type ReadParts = (
-  kind: (typeof LINK_KINDS)[number],
+  kind: LinkKind,
   link: Link,
   isNewlyLinked: boolean,
   replaced?: string,
@@ -28,7 +26,7 @@ interface LinkedPart extends Contents {
 
 export function openLinkedFiles(root: string, readBase: (path: string) => string | undefined) {
   const parser = openParser(root);
-  const read = remember((path): Contents => {
+  const read = remember((path: string): Contents => {
     const before = readBase(path);
     return { before: before === undefined ? undefined : unifyLines(before), after: readDisk(join(root, path)) };
   });

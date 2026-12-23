@@ -14,14 +14,21 @@ after(() => {
 export function makeRepository(files: Readonly<Record<string, string>>): string {
   const root = join(mkdtempSync(join(base, "case-")), "repo");
   mkdirSync(root);
+  writeFiles(root, files);
+  return root;
+}
+
+export function writeFiles(root: string, files: Readonly<Record<string, string>>) {
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   }
-  return root;
 }
 
 export const toml = (...lines: string[]) => lines.join("\n") + "\n";
+
+export const rule = (id: string, level: string, ...evidence: string[]) =>
+  toml(`[${id}]`, 'promise = "p"', `level = "${level}"`, ...evidence);
 
 export const cli = join(import.meta.dirname, "../dist/cli.js");
 

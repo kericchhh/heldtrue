@@ -1,6 +1,6 @@
 import { saveApprovals } from "../since/approvals.ts";
 import { isOpen } from "../since/problems.ts";
-import { escapeControls, quote } from "../shared/quote.ts";
+import { quote, renderLines } from "../shared/quote.ts";
 import { withChanges } from "./compare.ts";
 import { error, unknownRule, type CommandOutcome } from "./outcome.ts";
 
@@ -23,6 +23,6 @@ export function requestApproval(root: string, { id, ref, reason }: Request): Pro
     const requested = open.map((change) => ({ ...change, state: "pending" as const, reason }));
     saveApprovals(root, ref, requested, changes);
     const lines = open.map(({ file, line, change }) => `${id} ${file}:${line} requested approval: ${change}`);
-    return { code: 0, stdout: lines.map((line) => `${escapeControls(line)}\n`).join(""), stderr: "" };
+    return { code: 0, stdout: renderLines(lines), stderr: "" };
   });
 }

@@ -25,15 +25,15 @@ interface JudgedTest {
   readonly outcome: TestReport["outcome"] | "renamed";
 }
 
-type Describe = (names: string, rerun: string, unrun: Finding) => Finding;
+type Describe = (names: string, unrun: Finding) => Finding;
 
 const FIVE_MINUTES = 5 * 60 * 1000;
 const TEN_SECONDS = 10 * 1000;
 const RAN: ReadonlySet<TestReport["outcome"]> = new Set(["passed", "flaky", "failed"]);
 const OUTCOMES: Readonly<Record<Exclude<JudgedTest["outcome"], "passed">, Describe>> = {
-  failed: (names, fix) => ({ status: "failed", message: `failed ${names}`, fix }),
-  flaky: (names, fix) => ({ status: "flaky", message: `flaky ${names}`, fix }),
-  errored: (_names, _rerun, unrun) => unrun,
+  failed: (names, { fix }) => ({ status: "failed", message: `failed ${names}`, fix }),
+  flaky: (names, { fix }) => ({ status: "flaky", message: `flaky ${names}`, fix }),
+  errored: (_names, unrun) => unrun,
   inverted: (names) => ({ message: `expects ${names} to fail`, fix: "link a test that passes when the promise holds" }),
   empty: (names) => ({ message: `has an empty group ${names}`, fix: "add a test to it" }),
   skipped: (names) => ({ message: `skipped ${names}`, fix: "remove the skip or link another test" }),
@@ -100,26 +100,27 @@ function judge(results: readonly RunResult[], { fragment }: Link, target: Target
   const problems: Finding[] = [];
   const runs: (readonly TestReport[])[] = [];
   for (const result of results) {
-    const run = readRun(result, target, rerun, unrun);
+    const run = readRun(result, target, unrun);
     if ("message" in run) problems.push(run);
     else runs.push(run);
   }
   const [first, second] = runs;
   if (first === undefined) return problems;
   const tests = second === undefined ? first : compareRuns(first, second);
-  return [...problems, ...judgeFile(tests, fragment, rerun, unrun)];
+  return [...problems, ...judgeFile(tests, fragment, unrun)];
 }
 
-function readRun(result: RunResult, target: Target, rerun: string, unrun: Finding): readonly TestReport[] | Finding {
+function readRun(result: RunResult, target: Target, unrun: Finding): readonly TestReport[] | Finding {
   const { name, custom } = target.runner;
+  const { fix } = unrun;
   if (result === "failed") return unrun;
-  if (result === "timed out") return { message: `not checked: ${name} ran longer than 5 minutes`, fix: rerun };
+  if (result === "timed out") return { message: `not checked: ${name} ran longer than 5 minutes`, fix };
   const modules = result.filter(({ file }) => file === target.file);
   if (modules.length === 0) return { message: `was not run by ${name}`, fix: `include it in the ${name} config` };
   if (modules.some(({ status }) => status === "custom runner")) {
     return { message: `uses a custom ${name} runner`, fix: `use the default ${custom}` };
   }
-  if (modules.some(({ status }) => status === "unloaded")) return { message: "did not load", fix: rerun };
+  if (modules.some(({ status }) => status === "unloaded")) return { message: "did not load", fix };
   return modules.flatMap(({ tests }) => tests);
 }
 
@@ -146,17 +147,10 @@ function numberTests(tests: readonly TestReport[]): ReadonlyMap<string, TestRepo
   );
 }
 
-function judgeFile(
-  tests: readonly JudgedTest[],
-  fragment: string | undefined,
-  rerun: string,
-  unrun: Finding,
-): readonly Finding[] {
-  if (tests.length === 0 && fragment === undefined) {
-    return [{ message: "has no tests", fix: "add one or link another file" }];
-  }
+function judgeFile(tests: readonly JudgedTest[], fragment: string | undefined, unrun: Finding): readonly Finding[] {
   const covered = fragment === undefined ? tests : tests.filter(({ path }) => isNamed(path, fragment));
-  if (fragment === undefined || covered.length > 0) return judgeTests(covered, rerun, unrun);
+  if (covered.length > 0) return judgeTests(covered, unrun);
+  if (fragment === undefined) return [{ message: "has no tests", fix: "add one or link another file" }];
   return [
     {
       status: "broken link",
@@ -166,13 +160,13 @@ function judgeFile(
   ];
 }
 
-function judgeTests(tests: readonly JudgedTest[], rerun: string, unrun: Finding): readonly Finding[] {
+function judgeTests(tests: readonly JudgedTest[], unrun: Finding): readonly Finding[] {
   return Object.entries(OUTCOMES).flatMap(([outcome, describeOutcome]) => {
     const matching = tests.filter((test) => test.outcome === outcome);
     const [first, ...others] = unique(matching.map(({ path }) => path.join(PATH_SEPARATOR)));
     if (first === undefined) return [];
     const names = others.length > 0 ? `${quote(first)} and ${others.length} more` : quote(first);
-    return [describeOutcome(names, rerun, unrun)];
+    return [describeOutcome(names, unrun)];
   });
 }
 

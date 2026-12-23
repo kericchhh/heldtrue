@@ -1,10 +1,11 @@
 import { isUtf8 } from "node:buffer";
 import { join, posix } from "node:path";
 import { RULES_FILE } from "../rules/root.ts";
-import { formatRuleError, parseRules } from "../rules/rules.ts";
+import { parseRules } from "../rules/rules.ts";
 import type { RulesSource } from "../rules/rules.ts";
 import { quote } from "../shared/quote.ts";
 import { isFile } from "../shared/repository.ts";
+import { formatSourceError } from "../shared/result.ts";
 import { unifyLines } from "../shared/unify-lines.ts";
 import { gitLine, gitWarnings } from "./git.ts";
 import { openTree } from "./tree.ts";
@@ -33,7 +34,7 @@ export function readBaseRules(root: string, ref: string): BaseRules {
   const top = gitLine(root, ["rev-parse", "--show-toplevel"]);
   const prefix = gitLine(root, ["rev-parse", "--show-prefix"]);
   const tree = openTree(root, findMergeBase(root, ref));
-  const files = tree.files.filter(({ path }) => `/${path}`.endsWith(`/${RULES_FILE}`));
+  const files = tree.files.filter(({ path }) => posix.basename(path) === RULES_FILE);
   const readFile = (path: string) => tree.follow(`${prefix}${path}`);
   const own = files.find((candidate) => candidate.path === `${prefix}${RULES_FILE}`);
   const gone = files.filter(({ path }) => !isFile(join(top, path))).flatMap((file) => readLost(tree, file));
@@ -83,5 +84,5 @@ function parseBaseFile(tree: Tree, file: TreeFile): Parsed {
   if (!isUtf8(content)) return { problem: `${path} is not valid UTF-8` };
   const text = new TextDecoder().decode(content);
   const rules = parseRules(text);
-  return rules.ok ? { text: unifyLines(text), rules: rules.value } : { problem: formatRuleError(path, rules.error) };
+  return rules.ok ? { text: unifyLines(text), rules: rules.value } : { problem: formatSourceError(path, rules.error) };
 }

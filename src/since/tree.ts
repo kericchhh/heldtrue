@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { ancestorsOf } from "../shared/repository.ts";
 import { git } from "./git.ts";
 
 export interface TreeFile {
@@ -32,8 +33,8 @@ export function openTree(root: string, commit: string): Tree {
   const follow = (path: string): string | undefined => {
     let target = posix.normalize(path);
     for (let links = 0; links <= MAX_LINKS; links++) {
-      const link = prefixes(target)
-        .map((prefix) => byPath.get(prefix))
+      const link = [target, ...ancestorsOf(target)]
+        .map((place) => byPath.get(place))
         .find((file) => file?.isLink === true);
       if (link === undefined) {
         const file = byPath.get(target);
@@ -46,9 +47,4 @@ export function openTree(root: string, commit: string): Tree {
     return undefined;
   };
   return { files, read, follow };
-}
-
-function prefixes(path: string): readonly string[] {
-  const parts = path.split("/");
-  return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
 }

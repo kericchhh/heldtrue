@@ -2,6 +2,7 @@ import { isBuiltin } from "node:module";
 import { dirname, join } from "node:path";
 import type { Compiler, ModuleFacts, Reference } from "../compiler/compiler.ts";
 import type { Packages } from "../shared/packages.ts";
+import { remember } from "../shared/remember.ts";
 import { isFile, locateFile } from "../shared/repository.ts";
 
 export interface Target {
@@ -48,18 +49,17 @@ export function isCode(file: string): boolean {
 }
 
 export function openModules(root: string, compiler: Compiler, packages: Packages): Modules {
-  const facts = new Map<string, ModuleFacts>();
-  const starredNames = new Map<string, StarredNames>();
   const resolve = openResolver(root, compiler, packages);
-  const read = (file: string) =>
-    remember(facts, file, () => (isCode(file) ? compiler.read(join(root, file)) : NO_FACTS));
-  const starred = (file: string) => remember(starredNames, file, () => readStarred({ read, resolve }, file));
+  const read = remember((file: string) => (isCode(file) ? compiler.read(join(root, file)) : NO_FACTS));
+  const starred = remember((file: string) => readStarred({ read, resolve }, file));
   return { read, resolve, starred };
 }
 
 function openResolver(root: string, compiler: Compiler, packages: Packages): Modules["resolve"] {
-  const targets = new Map<string, Target>();
-  const located = new Map<string, Pick<Target, "file" | "declaration">>();
+  const locateSource = remember((path: string) => ({
+    file: locateFile(root, findSource(path)),
+    declaration: locateFile(root, path),
+  }));
 
   const isUnfollowed = (specifier: string): boolean =>
     RELATIVE.test(specifier) ||
@@ -75,7 +75,7 @@ function openResolver(root: string, compiler: Compiler, packages: Packages): Mod
       : resolution;
   };
 
-  const findTarget = (file: string, reference: Reference): Target => {
+  return remember((file: string, reference: Reference): Target => {
     const { specifier, isRequire } = reference;
     const written = locate(file, reference);
     const { path, isAlias } =
@@ -83,25 +83,8 @@ function openResolver(root: string, compiler: Compiler, packages: Packages): Mod
         ? locate(file, { specifier: specifier.replace(QUERY, ""), isRequire })
         : written;
     if (path === undefined) return { specifier, isMissing: isAlias || isUnfollowed(specifier) };
-    const files = remember(located, path, () => ({
-      file: locateFile(root, findSource(path)),
-      declaration: locateFile(root, path),
-    }));
-    return { specifier, isMissing: false, ...files };
-  };
-
-  return (file, reference) => {
-    const key = JSON.stringify([file, reference.specifier, reference.isRequire]);
-    return remember(targets, key, () => findTarget(file, reference));
-  };
-}
-
-function remember<Value>(known: Map<string, Value>, key: string, make: () => Value): Value {
-  const value = known.get(key);
-  if (value !== undefined) return value;
-  const made = make();
-  known.set(key, made);
-  return made;
+    return { specifier, isMissing: false, ...locateSource(path) };
+  });
 }
 
 function readStarred(modules: Omit<Modules, "starred">, file: string): StarredNames {

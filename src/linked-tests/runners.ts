@@ -3,11 +3,11 @@ import { createRequire } from "node:module";
 import { join, posix } from "node:path";
 import type { Caller } from "./call.ts";
 import type { LinkProblem } from "../rules/link-targets.ts";
-import { isRecord, lists, readManifest } from "../shared/packages.ts";
+import { lists, readManifest, scriptOf } from "../shared/packages.ts";
 import type { Manifest } from "../shared/packages.ts";
 import { quote } from "../shared/quote.ts";
 import { remember } from "../shared/remember.ts";
-import { diskFiles } from "../shared/repository.ts";
+import { ancestorsOf, fileReader } from "../shared/repository.ts";
 import type { Link } from "../rules/rules.ts";
 
 interface Runner {
@@ -60,29 +60,25 @@ export async function findTargets<Linked extends { readonly link: Link }>(
   links: readonly Linked[],
   caller: Caller,
 ): Promise<readonly (Linked & { readonly target: Target | LinkProblem })[]> {
-  const readPackage = remember((directory) => readManifest(join(root, directory, "package.json")));
-  const versions = {
-    vitest: remember((directory) => installedVersion(join(root, directory), "vitest")),
-    jest: remember((directory) => installedVersion(join(root, directory), "jest")),
-  };
+  const readPackage = remember((directory: string) => readManifest(join(root, directory, "package.json")));
+  const readVersion = remember((directory: string, name: string) => installedVersion(join(root, directory), name));
   const locate = placeFinder(root, readPackage);
-  const places = links.map((linked) => ({ linked, place: locate(linked.link.file) }));
   const allowsModules = (directory: string) =>
-    readPackage(directory).some(({ scripts }) => isRecord(scripts) && String(scripts.test).includes(MODULES_OPTION));
-  const settle = async (place: Place): Promise<Target | LinkProblem> => {
+    readPackage(directory).some((manifest) => scriptOf(manifest, "test").includes(MODULES_OPTION));
+  const findTarget = async (link: string): Promise<Target | LinkProblem> => {
+    const place = locate(link);
+    if ("message" in place) return place;
     const { runner, home, file } = place;
     const directory = await chooseDirectory(place, caller);
     if (typeof directory !== "string") return directory;
     const usesModules = runner === JEST && (allowsModules(home) || allowsModules(directory));
     const nodeOptions = usesModules ? [MODULES_OPTION] : [];
-    const problem = findVersionProblem(runner, versions[runner.name](directory));
+    const problem = findVersionProblem(runner, readVersion(directory, runner.name));
     return problem ?? { runner, directory, nodeOptions, file: posix.relative(directory, file) };
   };
-  const settled: (Linked & { readonly target: Target | LinkProblem })[] = [];
-  for (const { linked, place } of places) {
-    settled.push({ ...linked, target: "message" in place ? place : await settle(place) });
-  }
-  return settled;
+  const found: (Linked & { readonly target: Target | LinkProblem })[] = [];
+  for (const linked of links) found.push({ ...linked, target: await findTarget(linked.link.file) });
+  return found;
 }
 
 async function chooseDirectory(
@@ -104,18 +100,18 @@ async function chooseDirectory(
 }
 
 function placeFinder(root: string, readPackage: (directory: string) => readonly Manifest[]) {
-  const { read } = diskFiles(root);
-  const readNames = remember((directory) => readdirSync(join(root, directory)));
+  const readFile = fileReader(root);
+  const readNames = remember((directory: string) => readdirSync(join(root, directory)));
   const hasConfig = ({ name, config }: Runner, directory: string) =>
     readNames(directory).some((entry) => config.test(entry)) ||
     (name === "jest" && readPackage(directory).some((manifest) => Object.hasOwn(manifest, "jest")));
   return (link: string): Place | LinkProblem => {
     const file = posix.normalize(link);
-    const directories = ancestors(file);
+    const directories = ancestorsOf(file);
     const packages = directories.flatMap((directory): readonly Package[] =>
       readPackage(directory).map((manifest) => ({ directory, manifest })),
     );
-    const runner = chooseRunner(read(file) ?? "", packages);
+    const runner = chooseRunner(readFile(file) ?? "", packages);
     if ("message" in runner) return runner;
     const home = packages[0]?.directory ?? "";
     const configured = directories.slice(directories.indexOf(home)).filter((directory) => hasConfig(runner, directory));
@@ -125,11 +121,6 @@ function placeFinder(root: string, readPackage: (directory: string) => readonly 
     const shared = own === -1 ? configured : configured.slice(0, own);
     return { runner, home, file, configured, undecided: configured.length > 1 ? shared : [] };
   };
-}
-
-function ancestors(path: string): readonly string[] {
-  const parts = path.split("/");
-  return parts.map((_, index) => parts.slice(0, parts.length - 1 - index).join("/"));
 }
 
 function chooseRunner(source: string, packages: readonly Package[]): Runner | LinkProblem {

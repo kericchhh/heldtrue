@@ -3,7 +3,6 @@ import { linkChecker } from "../rules/link-targets.ts";
 import { describeLoadFailure, loadRules } from "./load.ts";
 import { exitCodeFor, renderProblems } from "./report.ts";
 import type { Problem, Status } from "../shared/problem.ts";
-import { diskFiles } from "../shared/repository.ts";
 import { RULES_FILE } from "../rules/root.ts";
 import { EVIDENCE_KINDS } from "../rules/rules.ts";
 import type { EvidenceKind, Rule } from "../rules/rules.ts";
@@ -18,13 +17,6 @@ interface Findings {
 interface Linked {
   readonly rule: Rule;
   readonly unchecked: Problem;
-}
-
-interface Production {
-  readonly root: string;
-  readonly kind: EvidenceKind;
-  readonly linked: readonly Linked[];
-  readonly produce: Producer | undefined;
 }
 
 export const defaultProducers: Producers = {
@@ -51,20 +43,19 @@ async function checkRules(
   producers: Producers,
   approvals: readonly Problem[] = [],
 ): Promise<CommandOutcome> {
-  const findings = await findProblems(root, rules, producers);
-  const { failures } = findings;
-  const problems = [...approvals, ...[...findings.problems.values()].flat()];
+  const { problems: found, failures } = await findProblems(root, rules, producers);
+  const problems = [...approvals, ...[...found.values()].flat()];
   const code = failures === "" ? exitCodeFor(problems) : 2;
   return { code, stdout: renderProblems(problems), stderr: failures };
 }
 
 export async function findProblems(root: string, rules: readonly Rule[], producers: Producers): Promise<Findings> {
-  const checkLink = linkChecker(diskFiles(root));
+  const checkLink = linkChecker(root);
   const problems = new Map<EvidenceKind, readonly Problem[]>();
   let failures = "";
   for (const kind of EVIDENCE_KINDS) {
     const { broken, linked } = readEvidence(kind, rules, checkLink);
-    const produced = await produceProblems({ root, kind, linked, produce: producers[kind] });
+    const produced = await produceProblems(root, kind, linked, producers[kind]);
     problems.set(kind, [...broken, ...produced.problems]);
     failures += produced.failures;
   }
@@ -89,7 +80,12 @@ function readEvidence(kind: EvidenceKind, rules: readonly Rule[], checkLink: Ret
   return { broken, linked };
 }
 
-async function produceProblems({ root, kind, linked, produce }: Production) {
+async function produceProblems(
+  root: string,
+  kind: EvidenceKind,
+  linked: readonly Linked[],
+  produce: Producer | undefined,
+) {
   if (produce === undefined) {
     const status: Status = kind === "prove" ? "unrun proof" : "not checked";
     return { problems: linked.map(({ unchecked }) => ({ ...unchecked, status })), failures: "" };

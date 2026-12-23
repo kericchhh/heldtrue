@@ -8,7 +8,7 @@ import {
   rerun,
   runnerRepository,
 } from "./linked-tests.helpers.ts";
-import { blocked, incomplete, pass } from "./repository.helpers.ts";
+import { blocked, incomplete, pass, proofNotChecked } from "./repository.helpers.ts";
 
 const retrying = {
   vitest: {
@@ -157,7 +157,7 @@ describe("cart", () => {
     heldtrueWithRunner(root, "explain", "stable"),
     pass(
       `${definition("stable", 9, "block", "save")}prove: cart.test.js\ntest status: tested\nproof status: not checked\n` +
-        "problem: warn stable rules.toml:13 prove not checked (fix: verify it by hand; heldtrue cannot yet)\n",
+        `problem: warn stable rules.toml:13 ${proofNotChecked}`,
     ),
   );
   assert.deepEqual(

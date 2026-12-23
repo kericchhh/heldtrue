@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { RULES_FILE } from "../rules/root.ts";
-import { EVIDENCE_KINDS } from "../rules/rules.ts";
+import { EVIDENCE_KINDS, LINK_KINDS } from "../rules/rules.ts";
 import type { Boundary, EvidenceKind, Level, Link, Rule, RulesSource } from "../rules/rules.ts";
 import { compareText } from "../shared/compare-text.ts";
 import { quote } from "../shared/quote.ts";
 import { unifyLines } from "../shared/unify-lines.ts";
 import { readBaseRules } from "./base.ts";
 import type { FileDiff } from "./diff.ts";
-import { LINK_KINDS, openLinkedFiles } from "./linked-files.ts";
+import { openLinkedFiles } from "./linked-files.ts";
 import type { ReadParts } from "./linked-files.ts";
 
 export interface Change {
@@ -24,12 +24,6 @@ interface Difference {
   readonly change: string;
   readonly before: unknown;
   readonly after: unknown;
-  readonly linked?: readonly FileDiff[];
-}
-
-interface Comparison {
-  readonly rulesDiff: FileDiff;
-  readonly readParts: ReadParts;
 }
 
 export function findChanges(root: string, ref: string, { text, rules }: RulesSource): readonly Change[] {
@@ -39,8 +33,7 @@ export function findChanges(root: string, ref: string, { text, rules }: RulesSou
   const after = new Set(rules.map(({ id }) => id));
   const removed = own.rules.filter(({ id }) => !after.has(id));
   const rulesDiff: FileDiff = { from: own.file, to: RULES_FILE, before: own.text, after: unifyLines(text) };
-  const linkedFiles = openLinkedFiles(root, readFile);
-  const comparison = { rulesDiff, readParts: linkedFiles.readParts };
+  const { readParts, close } = openLinkedFiles(root, readFile);
   try {
     return [
       ...deleted.flatMap((lost) => {
@@ -48,10 +41,10 @@ export function findChanges(root: string, ref: string, { text, rules }: RulesSou
         return lost.rules.map((rule) => describeRemoval(rule, diff));
       }),
       ...removed.map((rule) => describeRemoval(rule, rulesDiff)),
-      ...rules.flatMap((rule) => compareRule(before.get(rule.id), rule, comparison)),
+      ...rules.flatMap((rule) => compareRule(before.get(rule.id), rule, rulesDiff, readParts)),
     ];
   } finally {
-    linkedFiles.close();
+    close();
   }
 }
 
@@ -60,8 +53,13 @@ function describeRemoval(rule: Rule, diff: FileDiff): Change {
   return describeChange({ ...rule, line: 1 }, { change: "rule removed", before, after: undefined }, [diff], diff.to);
 }
 
-function compareRule(before: Rule | undefined, after: Rule, { rulesDiff, readParts }: Comparison): readonly Change[] {
-  const point = (kinds: readonly EvidenceKind[]) => {
+function compareRule(
+  before: Rule | undefined,
+  after: Rule,
+  rulesDiff: FileDiff,
+  readParts: ReadParts,
+): readonly Change[] {
+  const readEvidence = (kinds: readonly EvidenceKind[]) => {
     const parts = LINK_KINDS.flatMap((kind) => {
       const link = kinds.includes(kind) ? after[kind] : undefined;
       return link === undefined ? [] : readParts(kind, link, true, before?.[kind]?.file);
@@ -73,13 +71,12 @@ function compareRule(before: Rule | undefined, after: Rule, { rulesDiff, readPar
   };
   if (before === undefined) {
     if (after.level !== "block") return [];
-    const { after: evidence, linked } = point(EVIDENCE_KINDS);
+    const { after: evidence, linked } = readEvidence(EVIDENCE_KINDS);
     const content = [unifyLines(after.promise), evidence];
-    const added = { change: "block rule added", before: undefined, after: content };
-    return [describeChange(after, added, [rulesDiff, ...linked])];
+    return [describeChange(after, { change: "block rule added", before, after: content }, [rulesDiff, ...linked])];
   }
 
-  const level = before.level === "block" ? before.level : after.level;
+  const rule: Rule = before.level === "block" ? { ...after, level: "block" } : after;
   const isMoved = rulesDiff.from !== rulesDiff.to;
   const isUnchanged = (kind: EvidenceKind) => !isMoved && identify(before[kind]) === identify(after[kind]);
   const gained = EVIDENCE_KINDS.filter((kind) => before[kind] === undefined);
@@ -87,22 +84,23 @@ function compareRule(before: Rule | undefined, after: Rule, { rulesDiff, readPar
     const isRemoved = after[kind] === undefined;
     const name = kind === "boundary" ? kind : `${kind} link`;
     const change = `${name} ${isRemoved ? "removed" : "changed"}`;
-    return { change, before: identify(before[kind]), ...point(isRemoved ? gained : [kind]) };
+    return { change, before: identify(before[kind]), ...readEvidence(isRemoved ? gained : [kind]) };
+  });
+  const files = LINK_KINDS.flatMap((kind) => {
+    const link = after[kind];
+    if (link === undefined || !isUnchanged(kind)) return [];
+    return readParts(kind, link, false)
+      .filter((part) => part.before !== part.after)
+      .map(({ name, diff, ...part }) =>
+        describeChange({ ...rule, line: link.line }, { change: `${name} ${quote(link.file)} changed`, ...part }, [
+          diff,
+        ]),
+      );
   });
   return [
-    ...[...compareWording(before, after), ...evidence].map((difference) =>
-      describeChange({ ...after, level }, difference, [rulesDiff, ...(difference.linked ?? [])]),
-    ),
-    ...LINK_KINDS.flatMap((kind) => {
-      const link = after[kind];
-      if (link === undefined || !isUnchanged(kind)) return [];
-      return readParts(kind, link, false)
-        .filter((part) => part.before !== part.after)
-        .map(({ name, diff, ...part }) => {
-          const change = `${name} ${quote(link.file)} changed`;
-          return describeChange({ ...after, level, line: link.line }, { change, ...part }, [diff]);
-        });
-    }),
+    ...compareWording(before, after).map((difference) => describeChange(rule, difference, [rulesDiff])),
+    ...evidence.map(({ linked, ...difference }) => describeChange(rule, difference, [rulesDiff, ...linked])),
+    ...files,
   ];
 }
 

@@ -3,6 +3,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { ModuleKind, ModuleResolutionKind } from "typescript/sync";
 import type { API, ModuleResolver, ParsedCommandLine } from "typescript/sync";
 import type { Reference } from "./facts.ts";
+import { remember } from "../shared/remember.ts";
 import { isFile, isInside } from "../shared/repository.ts";
 
 export interface Resolution {
@@ -46,21 +47,15 @@ export function openProjects(api: API, root: string): ProjectsFor {
     }),
     resolved: new Map(),
   };
-  const projects = new Map<string, readonly Project[]>();
 
-  const projectsIn = (directory: string): readonly Project[] => {
-    const known = projects.get(directory);
-    if (known !== undefined) return known;
+  const projectsIn = remember((directory: string): readonly Project[] => {
     const config = CONFIG_NAMES.map((name) => join(directory, name)).find(isFile);
-    let loaded: readonly Project[] = [];
     try {
-      if (config !== undefined) loaded = loadProjects(api, root, config, new Set());
+      return config === undefined ? [] : loadProjects(api, root, config, new Set());
     } catch (cause) {
-      loaded = [{ ...defaults, failure: cause instanceof Error ? cause : new Error(String(cause)) }];
+      return [{ ...defaults, failure: cause instanceof Error ? cause : new Error(String(cause)) }];
     }
-    projects.set(directory, loaded);
-    return loaded;
-  };
+  });
 
   return (path) => {
     const candidates: Project[] = [];

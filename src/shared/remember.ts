@@ -1,8 +1,9 @@
-export function remember<Value>(read: (key: string) => Value): (key: string) => Value {
-  const values = new Map<string, Value>();
-  return (key) => {
-    const value = values.get(key) ?? read(key);
-    values.set(key, value);
-    return value;
+export function remember<Args extends readonly unknown[], Value>(read: (...args: Args) => Value) {
+  const values = new Map<string, { readonly value: Value }>();
+  return (...args: Args): Value => {
+    const key = JSON.stringify(args);
+    const known = values.get(key) ?? { value: read(...args) };
+    values.set(key, known);
+    return known.value;
   };
 }

@@ -1,14 +1,9 @@
-import { toml } from "./repository.helpers.ts";
+import { rule } from "./repository.helpers.ts";
 
 export const boundary = (id: string, level: string, from: string, ...cannotImport: string[]) =>
-  toml(
-    `[${id}]`,
-    'promise = "p"',
-    `level = "${level}"`,
-    `boundary = { from = "${from}", cannot-import = ${JSON.stringify(cannotImport)} }`,
-  );
+  rule(id, level, `boundary = { from = "${from}", cannot-import = ${JSON.stringify(cannotImport)} }`);
 const linked = (key: string) => (id: string, level: string, link: string) =>
-  toml(`[${id}]`, 'promise = "p"', `level = "${level}"`, `boundary = { ${key} = "${link}" }`);
+  rule(id, level, `boundary = { ${key} = "${link}" }`);
 export const owned = linked("owner");
 export const derived = linked("derived");
 export const worksOut = (at: string, name: string, owner: string, more = "") =>

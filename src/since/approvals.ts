@@ -1,11 +1,11 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { stringify } from "smol-toml";
-import { formatRuleError } from "../rules/rules.ts";
 import { readToml } from "../rules/toml.ts";
-import { isRecord } from "../shared/packages.ts";
 import { describeReadFailure } from "../shared/read-error.ts";
-import { diskFiles } from "../shared/repository.ts";
+import { isRecord } from "../shared/record.ts";
+import { fileReader } from "../shared/repository.ts";
+import { formatSourceError } from "../shared/result.ts";
 import type { Change } from "./changes.ts";
 
 const STATES = ["pending", "approved", "rejected"] as const;
@@ -15,6 +15,10 @@ export interface TrackedChange extends Change {
   readonly state?: State;
   readonly reason?: string;
   readonly since?: string;
+}
+
+interface DecidedChange extends TrackedChange {
+  readonly state: State;
 }
 
 interface Approval extends Pick<Change, "rule" | "file" | "change" | "content"> {
@@ -44,15 +48,13 @@ export function trackChanges(root: string, changes: readonly Change[]): readonly
 export function saveApprovals(
   root: string,
   ref: string,
-  updates: readonly TrackedChange[],
+  updates: readonly DecidedChange[],
   current?: readonly Change[],
 ): void {
   const approvals = new Map(readApprovals(root).map((approval) => [identify(approval), approval]));
-  for (const update of updates) {
-    const { rule, file, change, state, reason, since = ref, content } = update;
-    if (state === undefined) continue;
+  for (const { rule, file, change, state, reason, since = ref, content } of updates) {
     const kept = { rule, file, change, ...(reason !== undefined && { reason }), state, since, content };
-    approvals.set(identify(update), kept);
+    approvals.set(identify(kept), kept);
   }
   if (current !== undefined) dropStale(approvals, ref, current);
   const path = join(root, APPROVALS_FILE);
@@ -75,7 +77,7 @@ function identify({ rule, file, change, content }: Pick<Change, "rule" | "file" 
 
 function readApprovals(root: string): readonly Approval[] {
   const document = readToml(readSource(root));
-  if (!document.ok) throw new Error(formatRuleError(APPROVALS_FILE, document.error));
+  if (!document.ok) throw new Error(formatSourceError(APPROVALS_FILE, document.error));
   return document.value.flatMap(({ key, value }) => {
     if (key !== TABLE || !Array.isArray(value)) throw new Error(`${APPROVALS_FILE} may only have [[${TABLE}]] entries`);
     return value.map((entry: unknown, index) => {
@@ -87,7 +89,7 @@ function readApprovals(root: string): readonly Approval[] {
 
 function readSource(root: string): string {
   try {
-    return diskFiles(root).read(APPROVALS_FILE) ?? "";
+    return fileReader(root)(APPROVALS_FILE) ?? "";
   } catch (cause) {
     throw new Error(`${APPROVALS_FILE} ${describeReadFailure(cause)}`, { cause });
   }

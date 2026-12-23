@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { boundary } from "./boundary.helpers.ts";
-import { branchFromMain, commitAll, git, startRepository, writeRules } from "./git.helpers.ts";
+import { branchFromMain, commitAll, git, objectPath, startRepository, writeRules } from "./git.helpers.ts";
 import { blocked, cli, error, heldtrue, invoke, makeRepository, pass, toml } from "./repository.helpers.ts";
 import { approval } from "./since.helpers.ts";
 
@@ -85,8 +85,7 @@ test("a base that git cannot read never passes", () => {
   const absent = invoke(root, "env", "PATH=/nonexistent", process.execPath, cli, "check", "--since", "main");
   assert.deepEqual(absent, incomparable("main", "git is not installed"));
   for (const name of ["main:rules.toml", "main^{tree}", "main"]) {
-    const object = git(root, "rev-parse", name);
-    const path = join(root, ".git/objects", object.slice(0, 2), object.slice(2));
+    const path = objectPath(root, name);
     renameSync(path, `${path}.moved`);
     const { code, stdout, stderr } = since(root, "main");
     assert.deepEqual({ code, stdout }, { code: 2, stdout: "" });

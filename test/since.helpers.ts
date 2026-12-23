@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { cli, toml } from "./repository.helpers.ts";
+import { cli, heldtrue } from "./repository.helpers.ts";
 
-export const rule = (id: string, level: string, ...evidence: string[]) =>
-  toml(`[${id}]`, 'promise = "p"', `level = "${level}"`, ...evidence);
+export const checkSinceMain = (cwd: string, ...args: string[]) => heldtrue(cwd, "check", "--since", "main", ...args);
+export const request = (cwd: string, id: string, reason: string) =>
+  heldtrue(cwd, "request", id, "--since", "main", "--reason", reason);
 
 export const reworded = (text: string, promise = "q") => text.replace('promise = "p"', `promise = "${promise}"`);
 
 export const approval = (at: string, change: string, ref = "main") => {
-  const request = `heldtrue request ${at.split(" ", 1).join("")} --since ${ref} --reason "<why>"`;
-  return `${at} needs approval: ${change} (fix: ask the user, or run ${request})\n`;
+  const command = `heldtrue request ${at.split(" ", 1).join("")} --since ${ref} --reason "<why>"`;
+  return `${at} needs approval: ${change} (fix: ask the user, or run ${command})\n`;
 };
 export const pending = (at: string, change: string) =>
   `${at} pending approval: ${change} (fix: the user runs heldtrue review --since main)\n`;

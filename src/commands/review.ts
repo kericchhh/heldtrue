@@ -4,7 +4,7 @@ import type { State } from "../since/approvals.ts";
 import { renderDiff } from "../since/diff.ts";
 import { describeOpenChange, isOpen } from "../since/problems.ts";
 import type { OpenChange } from "../since/problems.ts";
-import { escapeControls } from "../shared/quote.ts";
+import { renderLines } from "../shared/quote.ts";
 import { withChanges } from "./compare.ts";
 import { error, type CommandOutcome } from "./outcome.ts";
 import { compareProblems } from "./report.ts";
@@ -39,13 +39,13 @@ export function reviewChanges(root: string, ref: string): Promise<CommandOutcome
 }
 
 function renderChange({ rule, file, line, level, change, state, reason, diffs }: OpenChange): string {
-  const lines = [
+  const text = renderLines([
     `${rule} ${file}:${line} (${level})`,
     change,
     ...(state === "rejected" ? ["you rejected this before"] : []),
     ...(reason === undefined ? [] : [`reason: ${reason}`]),
-  ];
-  return lines.map((text) => `${escapeControls(text)}\n`).join("") + diffs.map(renderDiff).join("");
+  ]);
+  return text + diffs.map(renderDiff).join("");
 }
 
 async function askState(answers: AsyncIterator<string, unknown>): Promise<State | "skipped" | undefined> {

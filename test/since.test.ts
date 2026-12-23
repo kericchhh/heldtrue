@@ -14,9 +14,10 @@ import {
   noRunner,
   pass,
   proofNotChecked,
+  rule,
   toml,
 } from "./repository.helpers.ts";
-import { approval, reworded, rule } from "./since.helpers.ts";
+import { approval, checkSinceMain, reworded } from "./since.helpers.ts";
 
 const sources = {
   "ui/view.ts": "export {};",
@@ -69,7 +70,7 @@ test("removing a rule, its evidence or its wording fails for block and warns for
     ] as const;
     const unproven = `warn reproved rules.toml:12 ${proofNotChecked}warn swapped rules.toml:16 ${proofNotChecked}`;
     assert.deepEqual(
-      heldtrue(root, "check", "--since", "main"),
+      checkSinceMain(root),
       expect(changes.map(([at, change]) => prefix + approval(at, change)).join("") + unproven),
     );
     assert.deepEqual(heldtrue(root, "check"), pass(unproven));
@@ -91,7 +92,7 @@ test("a rule that is block on either side of the change fails", () => {
     boundary("optional", "warn", "ui", "db"),
   );
   assert.deepEqual(
-    heldtrue(root, "check", "--since", "main"),
+    checkSinceMain(root),
     blocked(
       approval("lowered rules.toml:1", "level changed from block to warn") +
         approval("lowered rules.toml:1", "promise changed") +
@@ -132,7 +133,7 @@ test("additions, reordering and formatting need no approval", () => {
     boundary("extra", "warn", "ui", "db"),
   );
   assert.deepEqual(
-    heldtrue(root, "check", "--since", "main"),
+    checkSinceMain(root),
     pass(`warn proved rules.toml:3 ${proofNotChecked}warn listed rules.toml:11 ${proofNotChecked}`),
   );
 });
@@ -142,7 +143,7 @@ test("approvals join the other findings and keep the exit code precedence", () =
   const since = (level: string, link: string) => {
     const root = branchFromMain({ ...sources, "rules.toml": linked(level, "undo.test.ts#restores") });
     writeRules(root, linked(level, link), boundary("ui", "block", "ui", "db").replace("block", "warn"));
-    return { root, check: () => heldtrue(root, "check", "--since", "main") };
+    return { root, check: () => checkSinceMain(root) };
   };
   const relinked = approval("undo rules.toml:1", "test link changed");
   const unchecked = `undo rules.toml:4 test "undo.test.ts" ${noRunner}`;
@@ -168,7 +169,7 @@ test("the working tree is compared with the merge base of the same nested rules 
     "my äpp/rules.toml": kept,
   });
   const app = join(root, "my äpp");
-  const check = () => heldtrue(join(app, "ui"), "check", "--since", "main");
+  const check = () => checkSinceMain(join(app, "ui"));
   git(root, "switch", "--quiet", "main");
   writeRules(app, kept, boundary("later", "block", "ui", "db"));
   commitAll(root);
@@ -191,7 +192,7 @@ test("a rules file that the merge base does not have needs no approval", () => {
   for (const directory of [app, join(app, "ui"), join(app, "db")]) mkdirSync(directory);
   for (const file of ["ui/view.ts", "db/client.ts"]) writeFileSync(join(app, file), "export {};");
   writeRules(app, boundary("first", "block", "ui", "db"));
-  assert.deepEqual(heldtrue(app, "check", "--since", "main"), pass());
+  assert.deepEqual(checkSinceMain(app), pass());
 });
 
 test("a moved rules file is compared with the one it replaces", () => {
@@ -203,7 +204,7 @@ test("a moved rules file is compared with the one it replaces", () => {
     "other/rules.toml": boundary("other", "block", "ui", "db"),
   });
   const app = join(root, "new äpp");
-  const check = () => heldtrue(app, "check", "--since", "main");
+  const check = () => checkSinceMain(app);
   renameSync(join(root, "old"), app);
   assert.deepEqual(
     check(),
@@ -243,17 +244,17 @@ test("deleting a nested rules file needs approval for each of its rules", () => 
   });
   for (const file of ["app/api/rules.toml", "other/my-rules.toml", "tool/rules.toml"]) rmSync(join(root, file));
   const removed = (file: string) => blocked(approval(`nested ${file}:1`, "rule removed"));
-  assert.deepEqual(heldtrue(join(root, "app"), "check", "--since", "main"), removed("api/rules.toml"));
-  assert.deepEqual(heldtrue(root, "check", "--since", "main"), removed("app/api/rules.toml"));
+  assert.deepEqual(checkSinceMain(join(root, "app")), removed("api/rules.toml"));
+  assert.deepEqual(checkSinceMain(root), removed("app/api/rules.toml"));
   rmSync(join(root, "other/rules.toml"));
-  assert.deepEqual(heldtrue(join(root, "app"), "check", "--since", "main"), removed("api/rules.toml"));
+  assert.deepEqual(checkSinceMain(join(root, "app")), removed("api/rules.toml"));
 });
 
 test("checking out a multi-line promise with other line endings needs no approval", () => {
   const multiline = boundary("kept", "block", "ui", "db").replace('promise = "p"', 'promise = """a\nb"""');
   const root = branchFromMain({ "rules.toml": multiline, "ui/view.ts": "", "db/client.ts": "" });
   writeRules(root, multiline.replaceAll("\n", "\r\n"));
-  assert.deepEqual(heldtrue(root, "check", "--since", "main"), pass());
+  assert.deepEqual(checkSinceMain(root), pass());
 });
 
 test("a pre-commit hook in a linked worktree stops a commit that needs approval", () => {

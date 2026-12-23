@@ -147,7 +147,8 @@ export class Tracer {
   }
 
   #traceSymbol(symbol: Symbol | undefined): Value | undefined {
-    if (symbol === undefined || this.#values.has(symbol.id)) return symbol && this.#values.get(symbol.id);
+    if (symbol === undefined) return undefined;
+    if (this.#values.has(symbol.id)) return this.#values.get(symbol.id);
     this.#values.set(symbol.id, undefined);
     const isOwned = symbol.id === this.#variable.id;
     const value =

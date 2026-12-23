@@ -4,10 +4,6 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ReadError } from "./read-error.ts";
 import type { ReadReason } from "./read-error.ts";
 
-export interface RepositoryFiles {
-  readonly read: (path: string) => string | undefined;
-}
-
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const READ_FAILURES: ReadonlyMap<unknown, ReadReason> = new Map<unknown, ReadReason>([
   ["ENAMETOOLONG", "has a name that is too long"],
@@ -18,19 +14,22 @@ const READ_FAILURES: ReadonlyMap<unknown, ReadReason> = new Map<unknown, ReadRea
   ["ERR_ENCODING_INVALID_ENCODED_DATA", "is not valid UTF-8"],
 ]);
 
-export function diskFiles(root: string): RepositoryFiles {
+export function fileReader(root: string): (path: string) => string | undefined {
   let realRoot: string | undefined;
-  return {
-    read: (path) => {
-      try {
-        realRoot ??= realpathSync.native(root);
-        return readInside(realRoot, path);
-      } catch (cause) {
-        throwUnlessMissing(cause);
-        return undefined;
-      }
-    },
+  return (path) => {
+    try {
+      realRoot ??= realpathSync.native(root);
+      return readInside(realRoot, path);
+    } catch (cause) {
+      throwUnlessMissing(cause);
+      return undefined;
+    }
   };
+}
+
+export function ancestorsOf(path: string): readonly string[] {
+  const parts = path.split("/");
+  return parts.map((_, index) => parts.slice(0, index).join("/")).toReversed();
 }
 
 export function isFile(path: string): boolean {

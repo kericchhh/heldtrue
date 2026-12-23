@@ -1,29 +1,22 @@
 import assert from "node:assert/strict";
-import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { branchFromMain, commitAll, git, startRepository, writeRules } from "./git.helpers.ts";
+import { branchFromMain, commitAll, git, objectPath, startRepository, writeRules } from "./git.helpers.ts";
 import {
   blocked,
-  heldtrue,
   incomplete,
   makeRepository,
   noRunner,
   pass,
   proofNotChecked,
+  rule,
+  writeFiles,
 } from "./repository.helpers.ts";
-import { approval, rule } from "./since.helpers.ts";
+import { approval, checkSinceMain } from "./since.helpers.ts";
 
-const since = (directory: string) => heldtrue(directory, "check", "--since", "main");
 const unchecked = (at: string, file: string) => `${at} test "${file}" ${noRunner}`;
 const tested = (id: string, link: string) => rule(id, "block", `test = "${link}"`);
-
-function write(root: string, files: Readonly<Record<string, string>>) {
-  for (const [path, content] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), content);
-  }
-}
 
 test("a changed test, snapshot or proof file is reported once at each unchanged link to it", () => {
   const files = {
@@ -53,10 +46,13 @@ test("a changed test, snapshot or proof file is reported once at each unchanged 
     "proved-by-test rules.toml:18",
   ];
   const unproven = unproved.map((at) => `warn ${at} ${proofNotChecked}`);
-  write(root, Object.fromEntries(Object.entries(files).map(([path, text]) => [path, text.replaceAll("\n", "\r\n")])));
-  assert.deepEqual(since(root), incomplete(untested + unproven.join("")));
+  writeFiles(
+    root,
+    Object.fromEntries(Object.entries(files).map(([path, text]) => [path, text.replaceAll("\n", "\r\n")])),
+  );
+  assert.deepEqual(checkSinceMain(root), incomplete(untested + unproven.join("")));
 
-  write(root, {
+  writeFiles(root, {
     "a.test.ts": "one\nthree\n",
     "__snapshots__/a.test.ts.snap": "one\nthree\n",
     "proof.lean": files["proof.lean"].replace("other", "another"),
@@ -70,7 +66,7 @@ test("a changed test, snapshot or proof file is reported once at each unchanged 
     tested("steady", "steady.test.ts"),
   );
   assert.deepEqual(
-    since(root),
+    checkSinceMain(root),
     blocked(
       approval("both rules.toml:4", 'snapshot of test "a.test.ts" changed') +
         approval("both rules.toml:4", 'test "a.test.ts" changed') +
@@ -83,17 +79,6 @@ test("a changed test, snapshot or proof file is reported once at each unchanged 
         `warn ${approval("proof rules.toml:14", 'proof "proof.lean" changed')}` +
         `warn ${approval("proved-by-test rules.toml:18", 'proof "a.test.ts" changed')}` +
         unproven.join(""),
-    ),
-  );
-});
-
-test("a changed file behind a warn proof link warns and passes", () => {
-  const root = branchFromMain({ "rules.toml": rule("proof", "warn", 'prove = "proof.lean"'), "proof.lean": "one" });
-  write(root, { "proof.lean": "two" });
-  assert.deepEqual(
-    since(root),
-    pass(
-      `warn ${approval("proof rules.toml:4", 'proof "proof.lean" changed')}warn proof rules.toml:4 ${proofNotChecked}`,
     ),
   );
 });
@@ -111,7 +96,7 @@ test("a link that was itself changed, added or moved reports nothing more about 
     "old/proof.lean": "one",
   });
   const old = join(root, "old");
-  write(old, { "a.test.ts": 'test("undo", () => { expect(1); });\n', "b.test.ts": "two" });
+  writeFiles(old, { "a.test.ts": 'test("undo", () => { expect(1); });\n', "b.test.ts": "two" });
   writeRules(
     old,
     tested("relinked", "b.test.ts"),
@@ -136,12 +121,12 @@ test("a link that was itself changed, added or moved reports nothing more about 
   const unlinked = approval("unlinked rules.toml:9", "test link removed");
   const added = approval("added rules.toml:22", "block rule added");
   assert.deepEqual(
-    since(old),
+    checkSinceMain(old),
     blocked(relinked + unlinked + approval("same rules.toml:21", 'test "a.test.ts" changed') + added + unverified),
   );
   renameSync(old, join(root, "new"));
   assert.deepEqual(
-    since(join(root, "new")),
+    checkSinceMain(join(root, "new")),
     blocked(
       relinked +
         approval("unlinked rules.toml:9", "prove link changed") +
@@ -166,24 +151,24 @@ test("linked files on disk are compared with the merge base below a nested rules
   });
   const app = join(root, "my äpp");
   git(root, "switch", "--quiet", "main");
-  write(app, { [file]: "later", [snapshot]: "later" });
+  writeFiles(app, { [file]: "later", [snapshot]: "later" });
   commitAll(root);
   git(root, "switch", "--quiet", "work");
-  write(root, { [file]: "changed", [snapshot]: "changed" });
+  writeFiles(root, { [file]: "changed", [snapshot]: "changed" });
   const missingRunner = unchecked("kept rules.toml:4", file);
-  assert.deepEqual(since(app), incomplete(missingRunner));
+  assert.deepEqual(checkSinceMain(app), incomplete(missingRunner));
 
   const changed = blocked(
     approval("kept rules.toml:4", `snapshot of test "${file}" changed`) +
       approval("kept rules.toml:4", `test "${file}" changed`) +
       missingRunner,
   );
-  write(app, { [file]: "two", [snapshot]: "two" });
-  assert.deepEqual(since(join(app, "tests")), changed);
+  writeFiles(app, { [file]: "two", [snapshot]: "two" });
+  assert.deepEqual(checkSinceMain(join(app, "tests")), changed);
   commitAll(root);
-  assert.deepEqual(since(app), changed);
-  write(app, { [file]: "one", [snapshot]: "one" });
-  assert.deepEqual(since(app), incomplete(missingRunner));
+  assert.deepEqual(checkSinceMain(app), changed);
+  writeFiles(app, { [file]: "one", [snapshot]: "one" });
+  assert.deepEqual(checkSinceMain(app), incomplete(missingRunner));
 });
 
 test("a deleted linked file is only a broken link and one the base lacks is changed", () => {
@@ -198,9 +183,9 @@ test("a deleted linked file is only a broken link and one the base lacks is chan
   });
   for (const path of ["deleted.test.ts", "__snapshots__", "replaced.lean"])
     rmSync(join(root, path), { recursive: true });
-  write(root, { "created.test.ts": 'test("undo", () => {});\n', "replaced.lean": "one" });
+  writeFiles(root, { "created.test.ts": 'test("undo", () => {});\n', "replaced.lean": "one" });
   assert.deepEqual(
-    since(root),
+    checkSinceMain(root),
     incomplete(
       'deleted rules.toml:4 test "deleted.test.ts" does not exist (fix: create the file or correct the link)\n' +
         approval("created rules.toml:8", 'test "created.test.ts" changed') +
@@ -240,13 +225,13 @@ test("a symbolic link needs approval only when it leads to other content", () =>
   point("moved", "versions/one");
   startRepository(root);
   const unproven = links.map(([id], index) => `warn ${id} rules.toml:${4 * (index + 1)} ${proofNotChecked}`).join("");
-  assert.deepEqual(since(root), pass(unproven));
+  assert.deepEqual(checkSinceMain(root), pass(unproven));
 
-  write(root, { "real/edited.lean": "two" });
+  writeFiles(root, { "real/edited.lean": "two" });
   point("links/retargeted.lean", "../real/other.lean");
   point("moved", "versions/two");
   assert.deepEqual(
-    since(root),
+    checkSinceMain(root),
     blocked(
       approval("edited rules.toml:8", 'proof "links/edited.lean" changed') +
         approval("retargeted rules.toml:12", 'proof "links/retargeted.lean" changed') +
@@ -258,10 +243,9 @@ test("a symbolic link needs approval only when it leads to other content", () =>
 
 test("a linked file that git cannot read at the merge base never passes", () => {
   const root = branchFromMain({ "rules.toml": rule("proof", "warn", 'prove = "proof.lean"'), "proof.lean": "one" });
-  const object = git(root, "rev-parse", "main:proof.lean");
-  rmSync(join(root, ".git/objects", object.slice(0, 2), object.slice(2)));
-  write(root, { "proof.lean": "two" });
-  const { code, stdout, stderr } = since(root);
+  rmSync(objectPath(root, "main:proof.lean"));
+  writeFiles(root, { "proof.lean": "two" });
+  const { code, stdout, stderr } = checkSinceMain(root);
   assert.deepEqual({ code, stdout }, { code: 2, stdout: "" });
   assert.match(stderr, /^heldtrue: cannot compare with "main": [^\n]+\n$/u);
 });

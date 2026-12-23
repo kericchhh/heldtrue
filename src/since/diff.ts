@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { escapeControls } from "../shared/quote.ts";
+import { escapeControls, renderLines } from "../shared/quote.ts";
 import { gitDiff } from "./git.ts";
 
 export interface FileDiff {
@@ -18,11 +18,12 @@ const PRINTED_LINES = /[^\n\t]+/gu;
 
 export function renderDiff({ from, to, before, after, isNewlyLinked = false }: FileDiff): string {
   const old = isNewlyLinked && before === after ? undefined : before;
-  const header = [`--- ${old === undefined ? "/dev/null" : from}`, `+++ ${after === undefined ? "/dev/null" : to}`].map(
-    (line) => `${escapeControls(line)}\n`,
-  );
+  const header = renderLines([
+    `--- ${old === undefined ? "/dev/null" : from}`,
+    `+++ ${after === undefined ? "/dev/null" : to}`,
+  ]);
   const hunks = diffTexts(old ?? "", after ?? "", isNewlyLinked ? WHOLE_FILE : USUAL_CONTEXT);
-  return header.join("") + hunks.replaceAll(PRINTED_LINES, escapeControls);
+  return header + hunks.replaceAll(PRINTED_LINES, escapeControls);
 }
 
 function diffTexts(before: string, after: string, context: number): string {

@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { branchFromMain } from "./git.helpers.ts";
 import { evidence } from "./linked-tests.helpers.ts";
-import { blocked, heldtrue, incomplete, noRunner } from "./repository.helpers.ts";
-import { approval, edit } from "./since.helpers.ts";
+import { blocked, incomplete, noRunner } from "./repository.helpers.ts";
+import { approval, checkSinceMain, edit } from "./since.helpers.ts";
 
 type Edit = readonly [fragment: string, find: string, replacement: string, base?: string];
 type Edits = Readonly<Record<string, Edit>>;
@@ -54,7 +54,7 @@ function assertApprovals({ quiet, flagged }: { readonly quiet: Edits; readonly f
     const approvals = group.filter(({ isFlagged }) => isFlagged);
     const expect = approvals.length > 0 ? blocked : incomplete;
     assert.deepEqual(
-      heldtrue(root, "check", "--since", "main"),
+      checkSinceMain(root),
       expect(
         approvals.map(({ at, file }) => approval(at, `test "${file}" changed`)).join("") +
           group.map(({ at, file }) => `${at} test "${file}" ${noRunner}`).join(""),

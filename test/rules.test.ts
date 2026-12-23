@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatRuleError, parseRules } from "../src/rules/rules.ts";
+import { parseRules } from "../src/rules/rules.ts";
+import { formatSourceError } from "../src/shared/result.ts";
 
 test("rules report the first invalid field at its source line", () => {
   const cases: [string, number, RegExp][] = [
@@ -129,7 +130,7 @@ tset=1`,
 
 test("diagnostics replace line breaks with spaces", () => {
   assert.equal(
-    formatRuleError("a\nb\rc\vd", { line: 3, message: "w\fx\u0085y\u2028z\u2029!" }),
+    formatSourceError("a\nb\rc\vd", { line: 3, message: "w\fx\u0085y\u2028z\u2029!" }),
     "a b c d:3: w x y z !",
   );
 });

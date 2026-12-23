@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { branchFromMain, startRepository } from "./git.helpers.ts";
 import { describeRunners, evidence, heldtrueWithRunner, runnerRepository } from "./linked-tests.helpers.ts";
-import { blocked, heldtrue, incomplete, invoker, noRunner, pass } from "./repository.helpers.ts";
-import { approval, edit } from "./since.helpers.ts";
+import { blocked, incomplete, invoker, noRunner, pass } from "./repository.helpers.ts";
+import { approval, checkSinceMain, edit } from "./since.helpers.ts";
 
 type Entries = Readonly<Record<string, string>>;
 
@@ -95,7 +95,7 @@ describeRunners(({ name, imports }) => {
         .filter(({ isFlagged }) => isFlagged)
         .map(({ at, file }) => approval(at, `snapshot of test "${file}" changed`));
       const unchecked = places.map(({ at, file }) => `${at} test "${file}" ${noRunner}`);
-      assert.deepEqual(heldtrue(root, "check", "--since", "main"), blocked([...lines, ...unchecked].join("")));
+      assert.deepEqual(checkSinceMain(root), blocked([...lines, ...unchecked].join("")));
     }
   });
 
@@ -117,7 +117,7 @@ describeRunners(({ name, imports }) => {
       writeFileSync(join(root, "a.test.js"), after["a.test.js"]);
       writeFileSync(join(root, "__snapshots__/a.test.js.snap"), render(after.snapshot));
       assert.deepEqual(
-        heldtrue(root, "check", "--since", "main"),
+        checkSinceMain(root),
         incomplete(
           `named rules.toml:4 test "a.test.js" ${noRunner}whole rules.toml:8 test "a.test.js" ${noRunner}` +
             `warn ${approval("whole rules.toml:8", 'snapshot of test "a.test.js" changed')}` +
@@ -136,7 +136,7 @@ describeRunners(({ name, imports }) => {
     writeFileSync(join(root, "__snapshots__/a.test.js.snap"), render(base));
     const at = ["named rules.toml:4", "whole rules.toml:8"];
     assert.deepEqual(
-      heldtrue(root, "check", "--since", "main"),
+      checkSinceMain(root),
       blocked(
         at.map((place) => approval(place, 'snapshot of test "a.test.js" changed')).join("") +
           at.map((place) => `${place} test "a.test.js" ${noRunner}`).join(""),
@@ -168,7 +168,7 @@ describeRunners(({ name, imports }) => {
       else writeFileSync(join(root, path(id)), render(after));
     }
     assert.deepEqual(
-      heldtrue(root, "check", "--since", "main"),
+      checkSinceMain(root),
       blocked(
         approval("ambiguous rules.toml:4", 'snapshot of test "ambiguous.test.js" changed') +
           approval("unmatched rules.toml:8", 'snapshot of test "unmatched.test.js" changed') +

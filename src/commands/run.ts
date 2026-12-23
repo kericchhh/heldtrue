@@ -1,12 +1,8 @@
-import type { Producers } from "../evidence.ts";
-import { checkRepository, defaultProducers, findProblems } from "./check.ts";
-import { describeLoadFailure, loadRules } from "./load.ts";
-import { error, unknownRule, type CommandOutcome } from "./outcome.ts";
-import { escapeControls, quote } from "../shared/quote.ts";
-import { renderProblem, sortProblems } from "./report.ts";
-import type { Problem } from "../shared/problem.ts";
 import { findRoot } from "../rules/root.ts";
-import type { Boundary, Rule } from "../rules/rules.ts";
+import { quote } from "../shared/quote.ts";
+import { checkRepository, defaultProducers } from "./check.ts";
+import { explainRule } from "./explain.ts";
+import { error, type CommandOutcome } from "./outcome.ts";
 
 const HELP = `usage: heldtrue <command>
 
@@ -76,55 +72,4 @@ function currentDirectory(): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-export async function explainRule(root: string, id: string, producers: Producers): Promise<CommandOutcome> {
-  const source = loadRules(root);
-  if (!source.ok) return describeLoadFailure(source.error);
-  const { rules } = source.value;
-  const rule = rules.find((candidate) => candidate.id === id);
-  if (rule !== undefined) {
-    const definition = renderRule(rule);
-    const findings = await findProblems(root, [rule], producers);
-    const testStatus = evidenceStatus(findings.problems.get("test")) ?? "tested";
-    const proofStatus = evidenceStatus(findings.problems.get("prove"));
-    const tested = rule.test === undefined ? "" : `test status: ${testStatus}\n`;
-    const proved = proofStatus === undefined ? "" : `proof status: ${proofStatus}\n`;
-    const problems = sortProblems([...findings.problems.values()].flat());
-    const lines = problems.map((problem) => `problem: ${renderProblem(problem)}\n`);
-    return {
-      code: findings.failures === "" ? 0 : 2,
-      stdout: definition + tested + proved + lines.join(""),
-      stderr: findings.failures,
-    };
-  }
-  return unknownRule(
-    id,
-    rules.map((candidate) => candidate.id),
-  );
-}
-
-function evidenceStatus(problems: readonly Problem[] = []): string | undefined {
-  const statuses = problems.map(({ status, isFlaky }) =>
-    isFlaky === true ? "flaky" : status === "not checked" || status === "unrun proof" ? "not checked" : "broken",
-  );
-  return ["broken", "flaky", "not checked"].find((status) => statuses.some((other) => other === status));
-}
-
-function renderRule(rule: Rule): string {
-  const lines = [rule.id, `defined: rules.toml:${rule.line}`, `promise: ${rule.promise}`, `level: ${rule.level}`];
-  for (const key of ["test", "prove"] as const) {
-    const link = rule[key];
-    if (link === undefined) continue;
-    const suffix = link.fragment === undefined ? "" : `#${link.fragment}`;
-    lines.push(`${key}: ${link.file}${suffix}`);
-  }
-  if (rule.boundary !== undefined) lines.push(`boundary: ${describeBoundary(rule.boundary)}`);
-  return lines.map(escapeControls).join("\n") + "\n";
-}
-
-function describeBoundary(boundary: Boundary): string {
-  if ("cannotImport" in boundary) return `${boundary.from} cannot import ${boundary.cannotImport.join(", ")}`;
-  const { key, file, name } = boundary;
-  return key === "owner" ? `only ${file} may change ${name}` : `${name} is computed by ${file}`;
 }

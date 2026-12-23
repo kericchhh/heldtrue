@@ -3,17 +3,24 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { test } from "node:test";
 import { boundary } from "./boundary.helpers.ts";
-import { branchFromMain, commitAll, git, writeRules } from "./git.helpers.ts";
+import { branchFromMain, commitAll, mergeIntoMain, writeRules } from "./git.helpers.ts";
 import { blocked, heldtrue, incomplete, pass } from "./repository.helpers.ts";
-import { approval, edit, pending, review, reviewWhile, reworded, terminal } from "./since.helpers.ts";
+import {
+  approval,
+  checkSinceMain,
+  edit,
+  pending,
+  request,
+  review,
+  reviewWhile,
+  reworded,
+  terminal,
+} from "./since.helpers.ts";
 
 const kept = boundary("kept", "block", "ui", "db");
 const soft = boundary("soft", "warn", "ui", "db");
 const steady = boundary("steady", "block", "ui", "db");
 const folders = { "ui/view.ts": "", "db/client.ts": "" };
-
-const request = (cwd: string, id: string, reason: string) =>
-  heldtrue(cwd, "request", id, "--since", "main", "--reason", reason);
 
 function assertFiled(cwd: string, id: string, change: string, reason: string) {
   const { code, stdout, stderr } = request(cwd, id, reason);
@@ -29,7 +36,7 @@ test("a requested change stays pending, passes locally and fails where approval 
   const app = join(root, "my äpp");
   const inside = join(app, "ui");
   const file = join(app, "approvals.toml");
-  const check = (...args: string[]) => heldtrue(inside, "check", "--since", "main", ...args);
+  const check = (...args: string[]) => checkSinceMain(inside, ...args);
   writeRules(app, reworded(kept), reworded(soft));
   const [gone, wording, softened] = [
     ["gone rules.toml:1", "rule removed"],
@@ -68,9 +75,7 @@ test("a requested change stays pending, passes locally and fails where approval 
     blocked(`${pending(...gone)}${pending(...wording)}warn ${pending(...softened)}`),
   );
 
-  git(root, "switch", "--quiet", "main");
-  git(root, "merge", "--quiet", "work");
-  git(root, "switch", "--quiet", "--create", "next");
+  mergeIntoMain(root);
   assert.deepEqual(check("--require-approval"), pass());
 });
 
@@ -109,10 +114,7 @@ test("an approvals file that cannot be understood stops only the commands that c
   const invalid = [filed.replaceAll("pending", "perhaps"), edit(filed, "asked", 'asked"""'), Buffer.from([0xff])];
   for (const content of invalid) {
     writeFileSync(file, content);
-    for (const { code, stdout, stderr } of [
-      heldtrue(root, "check", "--since", "main"),
-      request(root, "kept", "asked again"),
-    ]) {
+    for (const { code, stdout, stderr } of [checkSinceMain(root), request(root, "kept", "asked again")]) {
       assert.deepEqual({ code, stdout }, { code: 2, stdout: "" });
       assert.match(stderr, /^[^\n]*approvals\.toml[^\n]*\n$/u);
     }
@@ -122,7 +124,7 @@ test("an approvals file that cannot be understood stops only the commands that c
   assert.equal(heldtrue(root, "explain", "kept").code, 0);
   rmSync(file);
   mkdirSync(file);
-  const unreadable = heldtrue(root, "check", "--since", "main");
+  const unreadable = checkSinceMain(root);
   assert.deepEqual({ ...unreadable, stderr: "" }, incomplete(""));
   assert.match(unreadable.stderr, /approvals\.toml/u);
 });
@@ -135,7 +137,7 @@ test("requesting against another ref keeps the records made against the first on
   writeRules(root, reworded(kept), reworded(steady));
   assert.equal(heldtrue(root, "request", "steady", "--since", "HEAD", "--reason", "second").code, 0);
   const waiting = ["kept rules.toml:1", "steady rules.toml:5"].map((at) => `warn ${pending(at, "promise changed")}`);
-  assert.deepEqual(heldtrue(root, "check", "--since", "main"), pass(waiting.join("")));
+  assert.deepEqual(checkSinceMain(root), pass(waiting.join("")));
 });
 
 test("a request filed while the review is open is kept", terminal, async () => {
@@ -148,7 +150,7 @@ test("a request filed while the review is open is kept", terminal, async () => {
   const { code, screen } = await reviewWhile(root, fileMeanwhile, "approve", "skip");
   assert.equal(code, 0, screen);
   const waiting = pending("steady rules.toml:5", "promise changed");
-  assert.deepEqual(heldtrue(root, "check", "--since", "main"), pass(`warn ${waiting}`));
+  assert.deepEqual(checkSinceMain(root), pass(`warn ${waiting}`));
 });
 
 test("equal rules removed with two nested files are decided separately", terminal, () => {
@@ -160,13 +162,13 @@ test("equal rules removed with two nested files are decided separately", termina
     ...Object.fromEntries(files.map((path) => [path, nested])),
   });
   for (const path of files) rmSync(join(root, path));
-  const { stdout } = heldtrue(root, "request", "nested", "--since", "main", "--reason", "moved");
+  const { stdout } = request(root, "nested", "moved");
   assert.equal(stdout.match(/nested[^\n]*rule removed[^\n]*\n/gu)?.length, 2);
   const { screen } = review(root, "approve");
   for (const part of ["1 of 2", "2 of 2", "api/rules.toml", "web/rules.toml", "-[nested]"])
     assert.ok(screen.includes(part), part);
   assert.deepEqual(
-    heldtrue(root, "check", "--since", "main", "--require-approval"),
+    checkSinceMain(root, "--require-approval"),
     blocked(pending("nested web/rules.toml:1", "rule removed")),
   );
 });

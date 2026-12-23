@@ -5,21 +5,21 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { boundary } from "./boundary.helpers.ts";
-import { branchFromMain, commitAll, git, writeRules } from "./git.helpers.ts";
-import { blocked, heldtrue, incomplete, noRunner, pass, proofNotChecked } from "./repository.helpers.ts";
+import { branchFromMain, commitAll, git, mergeIntoMain, writeRules } from "./git.helpers.ts";
+import { blocked, heldtrue, incomplete, noRunner, pass, proofNotChecked, rule } from "./repository.helpers.ts";
 import {
   approval,
+  checkSinceMain,
   edit,
   onTerminal,
   rejected,
+  request,
   review,
   reviewWhile,
   reworded,
-  rule,
   terminal,
 } from "./since.helpers.ts";
 
-const check = (root: string, ...args: string[]) => heldtrue(root, "check", "--since", "main", ...args);
 const folders = { "ui/view.ts": "", "db/client.ts": "", "api/server.ts": "" };
 const kept = boundary("kept", "block", "ui", "db");
 
@@ -49,7 +49,7 @@ test("the user decides each open change once, after seeing its reason and its di
   writeFileSync(join(root, snapshot), "brand new\u001B[8m\n");
   writeFileSync(join(root, "proof.lean"), "two\n");
   const reason = 'they said "yes"\nand left\u001B[8m';
-  assert.equal(heldtrue(root, "request", "kept", "--since", "main", "--reason", reason).code, 0);
+  assert.equal(request(root, "kept", reason).code, 0);
 
   const wording = ["kept", "block", "promise changed", '-promise = "p"', '+promise = "q"'];
   const image = ["snapped", "block", 'snapshot of test "a.test.ts" changed', "+brand new"];
@@ -71,10 +71,10 @@ test("the user decides each open change once, after seeing its reason and its di
       `warn ${rejected("proof rules.toml:12", 'proof "proof.lean" changed')}` +
       `warn proof rules.toml:12 ${proofNotChecked}`,
   );
-  assert.deepEqual(check(root), outcome);
-  assert.deepEqual(check(root, "--require-approval"), outcome);
+  assert.deepEqual(checkSinceMain(root), outcome);
+  assert.deepEqual(checkSinceMain(root, "--require-approval"), outcome);
   const settled = readFileSync(file, "utf8");
-  const refused = heldtrue(root, "request", "snapped", "--since", "main", "--reason", "please");
+  const refused = request(root, "snapped", "please");
   assert.deepEqual({ ...refused, stderr: "" }, incomplete(""));
   assert.match(refused.stderr, /^heldtrue: [^\n]*rejected[^\n]*\n$/u);
   assert.equal(readFileSync(file, "utf8"), settled);
@@ -122,12 +122,12 @@ test("the user can take back a rejection, and until then the rule cannot be requ
   assert.match(failed.screen, /approvals\.toml cannot be written/u);
   assert.equal(review(root, "reject").code, 0);
   const halfOpen = blocked(approval("kept rules.toml:1", wording) + rejected("kept rules.toml:1", level));
-  assert.deepEqual(check(root), halfOpen);
-  assert.equal(heldtrue(root, "request", "kept", "--since", "main", "--reason", "please").code, 2);
-  assert.deepEqual(check(root), halfOpen);
+  assert.deepEqual(checkSinceMain(root), halfOpen);
+  assert.equal(request(root, "kept", "please").code, 2);
+  assert.deepEqual(checkSinceMain(root), halfOpen);
   const { screen } = review(root, "approve", "approve");
   assertScreen(screen, 2, [wording], [level, "rejected this before"]);
-  assert.deepEqual(check(root), pass());
+  assert.deepEqual(checkSinceMain(root), pass());
 });
 
 test("an approval of a new link covers the test behind it but not other tests", terminal, () => {
@@ -166,10 +166,10 @@ test("an approval of a new link covers the test behind it but not other tests", 
   const unproven = `warn swapped rules.toml:8 ${proofNotChecked}`;
   const missing = ["linked rules.toml:4", "added rules.toml:12"].map((at) => `${at} test "${file}" ${noRunner}`);
   const settled = incomplete(missing.join("") + unproven);
-  assert.deepEqual(check(root), settled);
+  assert.deepEqual(checkSinceMain(root), settled);
 
   write(file, `${edit(source, "expect(2)", "expect(3)")}test("more", () => {});\n`);
-  assert.deepEqual(check(root), settled);
+  assert.deepEqual(checkSinceMain(root), settled);
   const reopened = blocked(
     approval("linked rules.toml:1", "test link changed") +
       approval("added rules.toml:9", "block rule added") +
@@ -177,14 +177,14 @@ test("an approval of a new link covers the test behind it but not other tests", 
       unproven,
   );
   write(file, edit(source, "expect(1)", ""));
-  assert.deepEqual(check(root), reopened);
+  assert.deepEqual(checkSinceMain(root), reopened);
   write(file, source);
   write(`__snapshots__/${file}.snap`, snapshot("b"));
-  assert.deepEqual(check(root), reopened);
+  assert.deepEqual(checkSinceMain(root), reopened);
   write(`__snapshots__/${file}.snap`, snapshot("a"));
   write("proof.lean", "two\n");
   assert.deepEqual(
-    check(root),
+    checkSinceMain(root),
     blocked(approval("swapped rules.toml:5", "test link removed") + missing.join("") + unproven),
   );
 });
@@ -207,7 +207,7 @@ test("a moved rules file is shown against the one it replaces", terminal, (conte
     ["boundary changed", "old/rules.toml"],
     ["promise changed", '-promise = "p"', '+promise = "q"'],
   );
-  assert.deepEqual(check(moved), pass());
+  assert.deepEqual(checkSinceMain(moved), pass());
 });
 
 test("an approval of a rule change ends with the next edit and never covers another change", terminal, () => {
@@ -224,19 +224,19 @@ test("an approval of a rule change ends with the next edit and never covers anot
   writeRules(root, ...approved);
   assert.equal(review(root, "approve", "approve", "approve", "approve").code, 0);
   commitAll(root);
-  assert.deepEqual(check(root), pass());
-  assert.deepEqual(check(root, "--require-approval"), pass());
+  assert.deepEqual(checkSinceMain(root), pass());
+  assert.deepEqual(checkSinceMain(root, "--require-approval"), pass());
   assert.deepEqual(
     heldtrue(root, "check", "--since", "earlier"),
     blocked(approval("kept rules.toml:1", "promise changed", "earlier")),
   );
   const moved = [boundary("extra", "warn", "ui", "db"), ...approved];
   writeRules(root, ...moved.map((text) => text.replaceAll("\n", "\r\n")));
-  assert.deepEqual(check(root), pass());
+  assert.deepEqual(checkSinceMain(root), pass());
 
   writeRules(root, reworded(kept, "r"), narrowed("api"), reworded(added));
   assert.deepEqual(
-    check(root),
+    checkSinceMain(root),
     blocked(
       approval("kept rules.toml:1", "promise changed") +
         approval("narrowed rules.toml:5", "boundary changed") +
@@ -244,13 +244,11 @@ test("an approval of a rule change ends with the next edit and never covers anot
     ),
   );
   writeRules(root, kept.replace("block", "warn"), narrowed("db"), added);
-  assert.deepEqual(check(root), blocked(approval("kept rules.toml:1", "level changed from block to warn")));
+  assert.deepEqual(checkSinceMain(root), blocked(approval("kept rules.toml:1", "level changed from block to warn")));
 
   writeRules(root, ...approved);
-  git(root, "switch", "--quiet", "main");
-  git(root, "merge", "--quiet", "work");
-  git(root, "switch", "--quiet", "--create", "next");
-  assert.deepEqual(check(root, "--require-approval"), pass());
+  mergeIntoMain(root);
+  assert.deepEqual(checkSinceMain(root, "--require-approval"), pass());
 });
 
 test("an approval of a linked test outlives edits to other tests but not to its own", terminal, () => {
@@ -278,20 +276,20 @@ test("an approval of a linked test outlives edits to other tests but not to its 
   const changedImages = edit(images, entry("undo", "a"), entry("undo", "b"));
   write(changed, changedImages);
   assert.equal(review(root, "approve", "approve").code, 0);
-  assert.deepEqual(check(root), wholeOpen);
+  assert.deepEqual(checkSinceMain(root), wholeOpen);
 
   const others = `${edit(changed, "expect(2)", "expect(4)")}test("more", () => {});\n`.replaceAll("\n", "\r\n");
   const otherImages = `${edit(changedImages, entry("redo", "a"), entry("redo", "b"))}${entry("more", "a")}`;
   write(others, otherImages.replaceAll("\n", "\r\n"));
-  assert.deepEqual(check(root), wholeOpen);
+  assert.deepEqual(checkSinceMain(root), wholeOpen);
   assert.equal(review(root, "approve", "approve").code, 0);
-  assert.deepEqual(check(root), incomplete(unchecked));
+  assert.deepEqual(checkSinceMain(root), incomplete(unchecked));
 
   write(edit(others, "expect(4)", "expect(5)"), otherImages);
-  assert.deepEqual(check(root), blocked(approval(whole, edited) + unchecked));
+  assert.deepEqual(checkSinceMain(root), blocked(approval(whole, edited) + unchecked));
   write(edit(others, "expect(3)", "expect(5)"), edit(otherImages, entry("undo", "b"), entry("undo", "c")));
   assert.deepEqual(
-    check(root),
+    checkSinceMain(root),
     blocked(
       approval(undo, redrawn) + approval(undo, edited) + approval(whole, redrawn) + approval(whole, edited) + unchecked,
     ),

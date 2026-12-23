@@ -42,6 +42,17 @@ export function startRepository(root: string) {
   git(root, "switch", "--quiet", "--create", "work");
 }
 
+export function mergeIntoMain(root: string) {
+  git(root, "switch", "--quiet", "main");
+  git(root, "merge", "--quiet", "work");
+  git(root, "switch", "--quiet", "--create", "next");
+}
+
+export function objectPath(root: string, name: string): string {
+  const object = git(root, "rev-parse", name);
+  return join(root, ".git/objects", object.slice(0, 2), object.slice(2));
+}
+
 export const writeRules = (directory: string, ...rules: string[]) => {
   writeFileSync(join(directory, "rules.toml"), rules.join(""));
 };

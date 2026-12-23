@@ -43,6 +43,7 @@ const GROUPS: ReadonlySet<string> = new Set(["describe", "suite", "xdescribe", "
 const TESTS: ReadonlySet<string> = new Set(["it", "test", "xit", "fit", "xtest"]);
 const PARAMETRIZED: ReadonlySet<string> = new Set(["each", "for"]);
 const MODIFIERS: ReadonlySet<string> = new Set([
+  ...PARAMETRIZED,
   "skip",
   "only",
   "todo",
@@ -52,8 +53,6 @@ const MODIFIERS: ReadonlySet<string> = new Set([
   "runIf",
   "fails",
   "failing",
-  "each",
-  "for",
 ]);
 const PLACEHOLDER = /[%$]/u;
 const ENVIRONMENT = /@(?:vitest|jest)-environment.*/gu;
@@ -62,28 +61,21 @@ const EMPTY: Scope = { lists: [], calls: [] };
 
 export function selectTests(source: SourceFile, fragment: string): Selection | undefined {
   const lists: Statements[] = [];
-  const linked: NamedTest[] = [];
-  const others: NamedTest[] = [];
-  const cut = new Set<Node>();
+  const linked: TestCall[] = [];
+  const others: TestCall[] = [];
   const pending = [readScope(source, [])];
   for (const scope of pending) {
     lists.push(...scope.lists);
     for (const call of scope.calls) {
-      if (isNamed(call.path, fragment)) {
-        linked.push(call);
-        continue;
-      }
-      if (!isOther(call, fragment)) {
-        pending.push(call.scope);
-        continue;
-      }
-      others.push(...flatten(call));
-      if (call.statement !== undefined) cut.add(call.statement);
+      if (isNamed(call.path, fragment)) linked.push(call);
+      else if (isOther(call, fragment)) others.push(call);
+      else pending.push(call.scope);
     }
   }
+  const cut = new Set(others.flatMap(({ statement }) => statement ?? []));
   const environment = source.text.match(ENVIRONMENT) ?? [];
   const text = [...environment, joinKept(source, lists, cut)].join("\n");
-  return linked.length === 0 ? undefined : { text, linked, others };
+  return linked.length === 0 ? undefined : { text, linked, others: others.flatMap(flatten) };
 }
 
 function isOther({ path, scope }: TestCall, fragment: string): boolean {
