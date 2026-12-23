@@ -42,6 +42,11 @@ export interface Rule {
   readonly boundary?: Boundary;
 }
 
+export interface RulesSource {
+  readonly text: string;
+  readonly rules: readonly Rule[];
+}
+
 type RuleDraft = Partial<Omit<Rule, "id" | "line">>;
 type BoundaryDraft = Partial<Omit<ImportBoundary, "line"> & { readonly links: readonly LinkBoundary[] }>;
 type FieldReader<Draft, Key> = (draft: Draft, key: Key, field: TomlField) => Result<Draft>;

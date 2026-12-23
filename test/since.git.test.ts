@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { boundary } from "./boundary.helpers.ts";
 import { branchFromMain, commitAll, git, startRepository, writeRules } from "./git.helpers.ts";
 import { blocked, cli, error, heldtrue, invoke, makeRepository, pass, toml } from "./repository.helpers.ts";
+import { approval } from "./since.helpers.ts";
 
 const kept = boundary("kept", "block", "ui", "db");
 const files = { "rules.toml": kept, "ui/view.ts": "", "db/client.ts": "" };
@@ -68,9 +69,7 @@ function ruledSince(committed: string) {
 
 test("replacement objects cannot change what the base says", () => {
   const { root, empty } = ruledSince(kept.replace('"p"', '"q"'));
-  const changed = blocked(
-    "kept rules.toml:1 needs approval: promise changed (fix: ask the user if this was on purpose)\n",
-  );
+  const changed = blocked(approval("kept rules.toml:1", "promise changed"));
   assert.deepEqual(since(root, "main"), changed);
   git(root, "replace", "main:rules.toml", "work:rules.toml");
   assert.equal(git(root, "show", "main:rules.toml"), git(root, "show", "work:rules.toml"));

@@ -1,13 +1,58 @@
-import { toml } from "./repository.helpers.ts";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { cli, toml } from "./repository.helpers.ts";
 
 export const rule = (id: string, level: string, ...evidence: string[]) =>
   toml(`[${id}]`, 'promise = "p"', `level = "${level}"`, ...evidence);
 
-export const approval = (at: string, change: string) =>
-  `${at} needs approval: ${change} (fix: ask the user if this was on purpose)\n`;
+export const reworded = (text: string, promise = "q") => text.replace('promise = "p"', `promise = "${promise}"`);
+
+export const approval = (at: string, change: string, ref = "main") => {
+  const request = `heldtrue request ${at.split(" ", 1).join("")} --since ${ref} --reason "<why>"`;
+  return `${at} needs approval: ${change} (fix: ask the user, or run ${request})\n`;
+};
+export const pending = (at: string, change: string) =>
+  `${at} pending approval: ${change} (fix: the user runs heldtrue review --since main)\n`;
+export const rejected = (at: string, change: string) => `${at} rejected: ${change} (fix: undo the change)\n`;
 
 export function edit(text: string, find: string, replacement: string): string {
   const [before, ...rest] = text.split(find);
   if (before === undefined || rest.length === 0) throw new Error(`nothing to edit: ${find}`);
   return [before, rest.join(find)].join(replacement);
+}
+
+const { stdout: version } = spawnSync("script", ["--version"], { encoding: "utf8" });
+export const terminal = { skip: /util-linux/u.test(version) ? false : "needs script from util-linux" };
+
+function scripted(command: string): readonly string[] {
+  const line = `'${process.execPath}' '${cli}' ${command}`;
+  return ["SHELL=/bin/sh", "script", "--quiet", "--return", "--echo", "never", "--command", line, "/dev/null"];
+}
+
+export function onTerminal(cwd: string, command: string, ...answers: string[]) {
+  const input = answers.map((answer) => `${answer}\n`).join("");
+  const options = { cwd, encoding: "utf8", input, timeout: 10_000 } as const;
+  const { error, status, stdout } = spawnSync("env", scripted(command), options);
+  assert.ifError(error);
+  return { code: status, screen: stdout.replaceAll("\r\n", "\n") };
+}
+
+export const review = (cwd: string, ...answers: string[]) => onTerminal(cwd, "review --since main", ...answers);
+
+export async function reviewWhile(cwd: string, meanwhile: () => void, ...answers: string[]) {
+  const child = spawn("env", scripted("review --since main"), { cwd, timeout: 10_000 });
+  const closed = once(child, "close");
+  let screen = "";
+  let isAnswered = false;
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    screen += chunk;
+    if (isAnswered || !screen.includes("skip? ")) return;
+    isAnswered = true;
+    meanwhile();
+    child.stdin.write(answers.map((answer) => `${answer}\n`).join(""));
+  });
+  await closed;
+  return { code: child.exitCode, screen };
 }

@@ -24,7 +24,7 @@ export interface NamedTest {
 }
 
 export interface Selection {
-  readonly text: string;
+  readonly text: string | undefined;
   readonly linked: readonly NamedTest[];
   readonly others: readonly NamedTest[];
 }
@@ -57,6 +57,7 @@ const MODIFIERS: ReadonlySet<string> = new Set([
 ]);
 const PLACEHOLDER = /[%$]/u;
 const ENVIRONMENT = /@(?:vitest|jest)-environment.*/gu;
+export const NOTHING_SELECTED: Selection = { text: undefined, linked: [], others: [] };
 const EMPTY: Scope = { lists: [], calls: [] };
 
 export function selectTests(source: SourceFile, fragment: string): Selection | undefined {

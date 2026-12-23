@@ -21,16 +21,19 @@ import { boundary, derived, imports as importProblem, worksOut } from "./boundar
 import { checkRepository } from "../src/commands/check.ts";
 import { run } from "../src/commands/run.ts";
 
-const usage = "usage: heldtrue <command>\n\n  check\n  check --since <ref>\n  explain <rule>\n";
+const usage =
+  "usage: heldtrue <command>\n\n  check\n  check --since <ref> [--require-approval]\n" +
+  "  request <rule> --since <ref> --reason <text>\n  review --since <ref>\n  explain <rule>\n";
 
 test("help and argument errors work outside a repository", async () => {
   const cwd = makeRepository({});
   assert.deepEqual(await run([], cwd), pass(usage));
   assert.deepEqual(await run(["bad"], cwd), error('heldtrue: unknown command "bad"'));
-  for (const args of [[""], ["main"], ["--since"], ["--since=main"], ["--sinc", "main"], ["--since", "main", "x"]]) {
+  const misused = ["", "main", "--since", "--since=main", "--sinc main", "--since main x", "--require-approval"];
+  for (const args of misused) {
     assert.deepEqual(
-      await run(["check", ...args], cwd),
-      error("heldtrue: check takes no arguments except --since <ref>"),
+      await run(["check", ...args.split(" ")], cwd),
+      error("heldtrue: check takes no arguments except --since <ref> [--require-approval]"),
     );
   }
   for (const args of [[], ["a", "b"]]) {

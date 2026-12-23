@@ -2,20 +2,29 @@ import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { openParser } from "../compiler/parser.ts";
 import type { Link } from "../rules/rules.ts";
-import { quote } from "../shared/quote.ts";
 import { remember } from "../shared/remember.ts";
 import { isFile } from "../shared/repository.ts";
 import { unifyLines } from "../shared/unify-lines.ts";
-import { selectTests } from "./named-tests.ts";
-import type { Selection } from "./named-tests.ts";
-import { isSameSnapshot } from "./snapshots.ts";
+import type { FileDiff } from "./diff.ts";
+import { NOTHING_SELECTED, selectTests } from "./named-tests.ts";
+import { selectSnapshots } from "./snapshots.ts";
 import type { Versions } from "./snapshots.ts";
 
 export const LINK_KINDS = ["test", "prove"] as const;
 
-export type CompareFiles = (kind: (typeof LINK_KINDS)[number], link: Link) => readonly string[];
+export type ReadParts = (
+  kind: (typeof LINK_KINDS)[number],
+  link: Link,
+  isNewlyLinked: boolean,
+  replaced?: string,
+) => readonly LinkedPart[];
 
 type Contents = Versions<string | undefined>;
+
+interface LinkedPart extends Contents {
+  readonly name: string;
+  readonly diff: FileDiff;
+}
 
 export function openLinkedFiles(root: string, readBase: (path: string) => string | undefined) {
   const parser = openParser(root);
@@ -24,34 +33,42 @@ export function openLinkedFiles(root: string, readBase: (path: string) => string
     return { before: before === undefined ? undefined : unifyLines(before), after: readDisk(join(root, path)) };
   });
 
-  const select = (path: string, { before, after }: Contents, fragment: string): Versions<Selection> | undefined => {
-    const [old, current] = [before, after].map((text) => {
-      const source = text === undefined ? undefined : parser.parse(path, text);
-      return source && selectTests(source, fragment);
+  const select = (path: string, text: string | undefined, fragment: string) => {
+    if (text === undefined) return NOTHING_SELECTED;
+    const source = parser.parse(path, text);
+    return source && selectTests(source, fragment);
+  };
+
+  const readParts: ReadParts = (kind, { file, fragment }, isNewlyLinked, replaced) => {
+    const compared = (path: string): Contents => (isNewlyLinked ? { ...read(path), before: undefined } : read(path));
+    const describe = (name: string, path: string, part: Contents, from = path): LinkedPart => ({
+      ...part,
+      name,
+      diff: { before: read(from).before, after: read(path).after, from, to: path, isNewlyLinked },
     });
-    return old && current && { before: old, after: current };
-  };
-
-  const findTestChanges = (path: string, contents: Contents, fragment: string | undefined): readonly string[] => {
-    const snapshots = read(posix.join(posix.dirname(path), "__snapshots__", `${posix.basename(path)}.snap`));
-    if (isSame(contents) && isSame(snapshots)) return [];
-    const tests = fragment === undefined ? undefined : select(path, contents, fragment);
-    const isAlike = (versions: Contents, isSamePart: (tests: Versions<Selection>) => boolean) =>
-      isSame(versions) || (tests !== undefined && isSamePart(tests));
-    return [
-      ...(isAlike(contents, ({ before, after }) => before.text === after.text) ? [] : ["test"]),
-      ...(isAlike(snapshots, (named) => isSameSnapshot(parser, snapshots, named)) ? [] : ["snapshot of test"]),
+    const contents = compared(file);
+    if (contents.after === undefined && !isNewlyLinked) return [];
+    if (kind === "prove") return [describe("proof", file, contents, replaced)];
+    const snapshotFile = snapshotOf(file);
+    const snapshots = compared(snapshotFile);
+    const describeTest = (test: Contents, snapshot: Contents) => [
+      describe("test", file, test, replaced),
+      describe("snapshot of test", snapshotFile, snapshot, replaced === undefined ? undefined : snapshotOf(replaced)),
     ];
+    if (fragment === undefined || (isSame(contents) && isSame(snapshots))) return describeTest(contents, snapshots);
+    const before = select(file, contents.before, fragment);
+    const after = select(file, contents.after, fragment);
+    if (before === undefined || after === undefined) return describeTest(contents, snapshots);
+    return describeTest(
+      { before: before.text, after: after.text },
+      selectSnapshots(parser, snapshots, { before, after }) ?? snapshots,
+    );
   };
+  return { readParts, close: parser.close };
+}
 
-  const compare: CompareFiles = (kind, { file, fragment }) => {
-    const contents = read(file);
-    if (contents.after === undefined) return [];
-    const proofChanges = isSame(contents) ? [] : ["proof"];
-    const changes = kind === "prove" ? proofChanges : findTestChanges(file, contents, fragment);
-    return changes.map((change) => `${change} ${quote(file)} changed`);
-  };
-  return { compare, close: parser.close };
+function snapshotOf(file: string): string {
+  return posix.join(posix.dirname(file), "__snapshots__", `${posix.basename(file)}.snap`);
 }
 
 function isSame({ before, after }: Contents): boolean {

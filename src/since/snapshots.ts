@@ -29,17 +29,17 @@ const COUNT = / \d+$/u;
 const SPECIAL = /[\\^$.*+?()[\]{}|/]/gu;
 const HEADER_LINE = /^\/\/.*\n?/u;
 
-export function isSameSnapshot(
+export function selectSnapshots(
   parser: Parser,
   snapshots: Versions<string | undefined>,
   { before, after }: Versions<Selection>,
-): boolean {
+): Versions<string> | undefined {
   const linked = [...before.linked, ...after.linked];
   const others = [...before.others, ...after.others];
   const [old, current] = [snapshots.before, snapshots.after].map((text) =>
     text === undefined ? "" : keepEntries(parser, text, linked, others),
   );
-  return old !== undefined && old === current;
+  return old === undefined || current === undefined ? undefined : { before: old, after: current };
 }
 
 function keepEntries(

@@ -1,27 +1,30 @@
 import { isUtf8 } from "node:buffer";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { RULES_FILE } from "../rules/root.ts";
 import { formatRuleError, parseRules } from "../rules/rules.ts";
-import type { Rule } from "../rules/rules.ts";
+import type { RulesSource } from "../rules/rules.ts";
 import { quote } from "../shared/quote.ts";
 import { isFile } from "../shared/repository.ts";
+import { unifyLines } from "../shared/unify-lines.ts";
 import { gitLine, gitWarnings } from "./git.ts";
 import { openTree } from "./tree.ts";
 import type { Tree, TreeFile } from "./tree.ts";
 
 export interface BaseRules {
-  readonly rules: readonly Rule[] | undefined;
-  readonly isElsewhere: boolean;
-  readonly deleted: readonly { readonly file: string; readonly rules: readonly Rule[] }[];
+  readonly own: BaseFile | undefined;
+  readonly deleted: readonly BaseFile[];
   readonly readFile: (path: string) => string | undefined;
 }
 
-interface LostFile {
-  readonly path: string;
-  readonly rules: readonly Rule[];
+interface BaseFile extends RulesSource {
+  readonly file: string;
 }
 
-type Parsed = { readonly rules: readonly Rule[] } | { readonly problem: string };
+interface LostFile extends RulesSource {
+  readonly path: string;
+}
+
+type Parsed = RulesSource | { readonly problem: string };
 
 const UNKNOWN_REF = "unknown git ref";
 
@@ -34,14 +37,13 @@ export function readBaseRules(root: string, ref: string): BaseRules {
   const readFile = (path: string) => tree.follow(`${prefix}${path}`);
   const own = files.find((candidate) => candidate.path === `${prefix}${RULES_FILE}`);
   const gone = files.filter(({ path }) => !isFile(join(top, path))).flatMap((file) => readLost(tree, file));
+  const locate = ({ path, ...source }: LostFile) => ({ ...source, file: posix.relative(prefix, path) });
   if (own === undefined) {
     const moved = onlyCandidate(gone);
-    return { rules: moved?.rules, isElsewhere: moved !== undefined, deleted: [], readFile };
+    return { own: moved && locate(moved), deleted: [], readFile };
   }
-  const deleted = gone
-    .filter(({ path }) => path.startsWith(prefix))
-    .map(({ path, rules }) => ({ file: path.slice(prefix.length), rules }));
-  return { rules: readRules(tree, own), isElsewhere: false, deleted, readFile };
+  const deleted = gone.filter(({ path }) => path.startsWith(prefix)).map(locate);
+  return { own: { ...readRules(tree, own), file: RULES_FILE }, deleted, readFile };
 }
 
 function findMergeBase(root: string, ref: string): string {
@@ -65,13 +67,13 @@ function onlyCandidate(gone: readonly LostFile[]): LostFile | undefined {
 
 function readLost(tree: Tree, file: TreeFile): readonly LostFile[] {
   const parsed = parseBaseFile(tree, file);
-  return "problem" in parsed || parsed.rules.length === 0 ? [] : [{ path: file.path, rules: parsed.rules }];
+  return "problem" in parsed || parsed.rules.length === 0 ? [] : [{ ...parsed, path: file.path }];
 }
 
-function readRules(tree: Tree, file: TreeFile): readonly Rule[] {
+function readRules(tree: Tree, file: TreeFile): RulesSource {
   const parsed = parseBaseFile(tree, file);
   if ("problem" in parsed) throw new Error(`at the merge base, ${parsed.problem}`);
-  return parsed.rules;
+  return parsed;
 }
 
 function parseBaseFile(tree: Tree, file: TreeFile): Parsed {
@@ -79,6 +81,7 @@ function parseBaseFile(tree: Tree, file: TreeFile): Parsed {
   if (!file.isRegular) return { problem: `${path} is not a regular file` };
   const content = tree.read(file);
   if (!isUtf8(content)) return { problem: `${path} is not valid UTF-8` };
-  const rules = parseRules(new TextDecoder().decode(content));
-  return rules.ok ? { rules: rules.value } : { problem: formatRuleError(path, rules.error) };
+  const text = new TextDecoder().decode(content);
+  const rules = parseRules(text);
+  return rules.ok ? { text: unifyLines(text), rules: rules.value } : { problem: formatRuleError(path, rules.error) };
 }

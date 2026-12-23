@@ -47,7 +47,7 @@ export function renderProblem({ status, rule, file, line, message, fix }: Proble
   return escapeControls(`${prefix}${rule} ${file}:${line} ${message} (fix: ${fix})`);
 }
 
-function compareProblems(a: Problem, b: Problem): number {
+export function compareProblems(a: Problem, b: Problem): number {
   return (
     BY_PRECEDENCE.indexOf(a.status) - BY_PRECEDENCE.indexOf(b.status) ||
     compareText(a.file, b.file) ||

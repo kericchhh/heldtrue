@@ -16,7 +16,7 @@ import {
   proofNotChecked,
   toml,
 } from "./repository.helpers.ts";
-import { approval, rule } from "./since.helpers.ts";
+import { approval, reworded, rule } from "./since.helpers.ts";
 
 const sources = {
   "ui/view.ts": "export {};",
@@ -27,8 +27,6 @@ const sources = {
   "undo.test.ts": "restores",
 };
 const uiWithoutDb = 'boundary = { from = "ui", cannot-import = ["db"] }';
-
-const reworded = (text: string) => text.replace('promise = "p"', 'promise = "q"');
 
 test("removing a rule, its evidence or its wording fails for block and warns for warn", () => {
   for (const [level, prefix, expect] of [

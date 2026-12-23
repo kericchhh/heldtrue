@@ -1,16 +1,16 @@
 import { diskFiles } from "../shared/repository.ts";
 import type { RepositoryFiles } from "../shared/repository.ts";
 import { describeReadFailure } from "../shared/read-error.ts";
-import { fail, succeed } from "../shared/result.ts";
+import { fail, mapValue, succeed } from "../shared/result.ts";
 import type { Result, SourceError } from "../shared/result.ts";
 import { formatRuleError, parseRules } from "../rules/rules.ts";
-import type { Rule } from "../rules/rules.ts";
+import type { RulesSource } from "../rules/rules.ts";
 import { RULES_FILE } from "../rules/root.ts";
 import type { CommandOutcome } from "./outcome.ts";
 
-export function loadRules(root: string): Result<readonly Rule[]> {
+export function loadRules(root: string): Result<RulesSource> {
   const source = readSource(diskFiles(root));
-  return source.ok ? parseRules(source.value) : source;
+  return source.ok ? mapValue(parseRules(source.value), (rules) => ({ text: source.value, rules })) : source;
 }
 
 export function describeLoadFailure(error: SourceError): CommandOutcome {

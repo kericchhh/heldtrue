@@ -1,39 +1,73 @@
 import type { Producers } from "../evidence.ts";
 import { checkRepository, defaultProducers, findProblems } from "./check.ts";
 import { describeLoadFailure, loadRules } from "./load.ts";
-import { error, type CommandOutcome } from "./outcome.ts";
-import { escapeControls, MAX_DIAGNOSTIC_LENGTH, quote } from "../shared/quote.ts";
+import { error, unknownRule, type CommandOutcome } from "./outcome.ts";
+import { escapeControls, quote } from "../shared/quote.ts";
 import { renderProblem, sortProblems } from "./report.ts";
 import type { Problem } from "../shared/problem.ts";
 import { findRoot } from "../rules/root.ts";
 import type { Boundary, Rule } from "../rules/rules.ts";
-import { suggestKey } from "../rules/suggest.ts";
 
-const HELP = "usage: heldtrue <command>\n\n  check\n  check --since <ref>\n  explain <rule>\n";
+const HELP = `usage: heldtrue <command>
+
+  check
+  check --since <ref> [--require-approval]
+  request <rule> --since <ref> --reason <text>
+  review --since <ref>
+  explain <rule>
+`;
+
+type Command = (root: string) => Promise<CommandOutcome>;
 
 export async function run(args: readonly string[], cwd?: string): Promise<CommandOutcome> {
   const [command, ...rest] = args;
   if (command === undefined || command === "--help") return { code: 0, stdout: HELP, stderr: "" };
-  const misuse = findMisuse(command, rest);
-  if (misuse !== undefined) return error(misuse);
+  const start = readCommand(command, rest);
+  if (typeof start === "string") return error(start);
   const directory = cwd ?? currentDirectory();
   if (directory === undefined) return error("cannot determine the working directory");
   const root = findRoot(directory);
   if (root === undefined) return error("no rules.toml found in this directory or any parent");
-  const [id, ref] = rest;
-  const outcome = await (id === undefined || command === "check"
-    ? checkRepository(root, defaultProducers, ref)
-    : explainRule(root, id, defaultProducers));
+  const outcome = await start(root);
   return outcome;
 }
 
-function findMisuse(command: string, rest: readonly string[]): string | undefined {
-  if (command === "check") {
-    const isValid = rest.length === 0 || (rest.length === 2 && rest[0] === "--since");
-    return isValid ? undefined : "check takes no arguments except --since <ref>";
+function readCommand(command: string, args: readonly string[]): Command | string {
+  if (command === "check") return readCheck(args);
+  if (command === "request") return readRequest(args);
+  if (command === "review") {
+    const [ref, others] = takeOption(args, "--since");
+    if (ref === undefined || others.length > 0) return "review takes exactly --since <ref>";
+    return async (root) => (await import("./review.ts")).reviewChanges(root, ref);
   }
-  if (command === "explain") return rest.length === 1 ? undefined : "explain takes exactly one rule id";
-  return `unknown command ${quote(command)}`;
+  if (command !== "explain") return `unknown command ${quote(command)}`;
+  const [id, ...others] = args;
+  if (id === undefined || others.length > 0) return "explain takes exactly one rule id";
+  return (root) => explainRule(root, id, defaultProducers);
+}
+
+function readCheck(args: readonly string[]): Command | string {
+  const [ref, [flag, ...others]] = takeOption(args, "--since");
+  const requireApproval = ref !== undefined && flag === "--require-approval";
+  if ((flag !== undefined && !requireApproval) || others.length > 0) {
+    return "check takes no arguments except --since <ref> [--require-approval]";
+  }
+  return (root) => checkRepository(root, defaultProducers, ref === undefined ? undefined : { ref, requireApproval });
+}
+
+function readRequest(args: readonly string[]): Command | string {
+  const [reason = "", unread] = takeOption(args, "--reason");
+  const [ref, [id, ...others]] = takeOption(unread, "--since");
+  if (reason.trim() === "" || ref === undefined || id === undefined || others.length > 0) {
+    return "request takes exactly one rule id, --since <ref> and --reason <text>";
+  }
+  return async (root) => (await import("./request.ts")).requestApproval(root, { id, ref, reason });
+}
+
+function takeOption(args: readonly string[], name: string): readonly [string | undefined, readonly string[]] {
+  const at = args.indexOf(name);
+  const value = at === -1 ? undefined : args[at + 1];
+  return [value, value === undefined ? args : args.toSpliced(at, 2)];
 }
 
 function currentDirectory(): string | undefined {
@@ -45,9 +79,10 @@ function currentDirectory(): string | undefined {
 }
 
 export async function explainRule(root: string, id: string, producers: Producers): Promise<CommandOutcome> {
-  const rules = loadRules(root);
-  if (!rules.ok) return describeLoadFailure(rules.error);
-  const rule = rules.value.find((candidate) => candidate.id === id);
+  const source = loadRules(root);
+  if (!source.ok) return describeLoadFailure(source.error);
+  const { rules } = source.value;
+  const rule = rules.find((candidate) => candidate.id === id);
   if (rule !== undefined) {
     const definition = renderRule(rule);
     const findings = await findProblems(root, [rule], producers);
@@ -63,13 +98,10 @@ export async function explainRule(root: string, id: string, producers: Producers
       stderr: findings.failures,
     };
   }
-  if (id.length > MAX_DIAGNOSTIC_LENGTH) return error(`unknown rule ${quote(id)}`);
-  const suggestion = suggestKey(
+  return unknownRule(
     id,
-    rules.value.map((candidate) => candidate.id),
+    rules.map((candidate) => candidate.id),
   );
-  const hint = suggestion === undefined ? "" : ` (did you mean ${quote(suggestion)}?)`;
-  return error(`unknown rule ${quote(id)}${hint}`);
 }
 
 function evidenceStatus(problems: readonly Problem[] = []): string | undefined {
