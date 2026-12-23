@@ -53,3 +53,6 @@ export const pass = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 export const blocked = (stdout: string) => ({ ...pass(stdout), code: 1 });
 export const incomplete = (stdout: string) => ({ ...pass(stdout), code: 2 });
 export const error = (message: string) => ({ code: 2, stdout: "", stderr: message + "\n" });
+
+export const proofNotChecked = "prove not checked (fix: verify it by hand; heldtrue cannot yet)\n";
+export const noRunner = "has no supported runner (fix: add vitest 5 or jest 30 to package.json)\n";

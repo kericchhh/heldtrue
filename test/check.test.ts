@@ -11,7 +11,9 @@ import {
   invoke,
   linkedRepository,
   makeRepository,
+  noRunner,
   pass,
+  proofNotChecked,
   toml,
   verified,
 } from "./repository.helpers.ts";
@@ -19,19 +21,27 @@ import { boundary, derived, imports as importProblem, worksOut } from "./boundar
 import { checkRepository } from "../src/commands/check.ts";
 import { run } from "../src/commands/run.ts";
 
-const proofNotChecked = "prove not checked (fix: verify it by hand; heldtrue cannot yet)\n";
-const noRunner = "has no supported runner (fix: add vitest 5 or jest 30 to package.json)\n";
-const usage = "usage: heldtrue <command>\n\n  check\n  explain <rule>\n";
+const usage = "usage: heldtrue <command>\n\n  check\n  check --since <ref>\n  explain <rule>\n";
 
 test("help and argument errors work outside a repository", async () => {
   const cwd = makeRepository({});
   assert.deepEqual(await run([], cwd), pass(usage));
   assert.deepEqual(await run(["bad"], cwd), error('heldtrue: unknown command "bad"'));
-  assert.deepEqual(await run(["check", ""], cwd), error("heldtrue: check takes no arguments"));
+  for (const args of [[""], ["main"], ["--since"], ["--since=main"], ["--sinc", "main"], ["--since", "main", "x"]]) {
+    assert.deepEqual(
+      await run(["check", ...args], cwd),
+      error("heldtrue: check takes no arguments except --since <ref>"),
+    );
+  }
   for (const args of [[], ["a", "b"]]) {
     assert.deepEqual(await run(["explain", ...args], cwd), error("heldtrue: explain takes exactly one rule id"));
   }
-  assert.deepEqual(await run(["check"], cwd), error("heldtrue: no rules.toml found in this directory or any parent"));
+  for (const args of [[], ["--since", "main"]]) {
+    assert.deepEqual(
+      await run(["check", ...args], cwd),
+      error("heldtrue: no rules.toml found in this directory or any parent"),
+    );
+  }
 });
 
 test("check reports every broken link and explain works beside them", () => {

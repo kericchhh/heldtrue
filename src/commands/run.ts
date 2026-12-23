@@ -9,26 +9,30 @@ import { findRoot } from "../rules/root.ts";
 import type { Boundary, Rule } from "../rules/rules.ts";
 import { suggestKey } from "../rules/suggest.ts";
 
-const HELP = "usage: heldtrue <command>\n\n  check\n  explain <rule>\n";
+const HELP = "usage: heldtrue <command>\n\n  check\n  check --since <ref>\n  explain <rule>\n";
 
 export async function run(args: readonly string[], cwd?: string): Promise<CommandOutcome> {
-  const [command, id] = args;
+  const [command, ...rest] = args;
   if (command === undefined || command === "--help") return { code: 0, stdout: HELP, stderr: "" };
-  const misuse = findMisuse(command, args.length);
+  const misuse = findMisuse(command, rest);
   if (misuse !== undefined) return error(misuse);
   const directory = cwd ?? currentDirectory();
   if (directory === undefined) return error("cannot determine the working directory");
   const root = findRoot(directory);
   if (root === undefined) return error("no rules.toml found in this directory or any parent");
-  const outcome = await (id === undefined
-    ? checkRepository(root, defaultProducers)
+  const [id, ref] = rest;
+  const outcome = await (id === undefined || command === "check"
+    ? checkRepository(root, defaultProducers, ref)
     : explainRule(root, id, defaultProducers));
   return outcome;
 }
 
-function findMisuse(command: string, count: number): string | undefined {
-  if (command === "check") return count > 1 ? "check takes no arguments" : undefined;
-  if (command === "explain") return count === 2 ? undefined : "explain takes exactly one rule id";
+function findMisuse(command: string, rest: readonly string[]): string | undefined {
+  if (command === "check") {
+    const isValid = rest.length === 0 || (rest.length === 2 && rest[0] === "--since");
+    return isValid ? undefined : "check takes no arguments except --since <ref>";
+  }
+  if (command === "explain") return rest.length === 1 ? undefined : "explain takes exactly one rule id";
   return `unknown command ${quote(command)}`;
 }
 

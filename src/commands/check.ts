@@ -3,6 +3,7 @@ import { linkChecker } from "../rules/link-targets.ts";
 import { describeLoadFailure, loadRules } from "./load.ts";
 import { exitCodeFor, renderProblems } from "./report.ts";
 import type { Problem, Status } from "../shared/problem.ts";
+import { quote } from "../shared/quote.ts";
 import { diskFiles } from "../shared/repository.ts";
 import { RULES_FILE } from "../rules/root.ts";
 import { EVIDENCE_KINDS } from "../rules/rules.ts";
@@ -31,12 +32,21 @@ export const defaultProducers: Producers = {
   boundary: async (context) => (await import("../boundary/boundary.ts")).checkBoundaries(context),
 };
 
-export async function checkRepository(root: string, producers: Producers): Promise<CommandOutcome> {
+export async function checkRepository(root: string, producers: Producers, since?: string): Promise<CommandOutcome> {
   const rules = loadRules(root);
   if (!rules.ok) return describeLoadFailure(rules.error);
+  let approvals: readonly Problem[] = [];
+  if (since !== undefined) {
+    const { findApprovals } = await import("../since/approvals.ts");
+    try {
+      approvals = findApprovals(root, since, rules.value);
+    } catch (cause) {
+      return error(`cannot compare with ${quote(since)}: ${causeMessage(cause) ?? "unexpected error"}`);
+    }
+  }
   const findings = await findProblems(root, rules.value, producers);
   const { failures } = findings;
-  const problems = [...findings.problems.values()].flat();
+  const problems = [...approvals, ...[...findings.problems.values()].flat()];
   const code = failures === "" ? exitCodeFor(problems) : 2;
   return { code, stdout: renderProblems(problems), stderr: failures };
 }
@@ -83,7 +93,7 @@ async function produceProblems({ root, kind, linked, produce }: Production) {
   const rules = linked.map(({ rule }) => rule);
   const fail = (failed: Rule, cause: unknown) => {
     for (const { rule, unchecked } of linked) if (rule.id === failed.id) problems.push(unchecked);
-    causes.add(producerMessage(cause));
+    causes.add(causeMessage(cause) ?? "producer failed");
   };
   try {
     for (const finding of await produce({ root, rules, fail })) problems.push(finding);
@@ -94,7 +104,7 @@ async function produceProblems({ root, kind, linked, produce }: Production) {
   return { problems, failures: failures.join("") };
 }
 
-function producerMessage(cause: unknown): string {
+function causeMessage(cause: unknown): string | undefined {
   const message = cause instanceof Error ? cause.message : cause;
-  return typeof message === "string" ? message : "producer failed";
+  return typeof message === "string" ? message : undefined;
 }
