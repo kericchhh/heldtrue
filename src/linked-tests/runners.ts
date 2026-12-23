@@ -6,6 +6,7 @@ import type { LinkProblem } from "../rules/link-targets.ts";
 import { isRecord, lists, readManifest } from "../shared/packages.ts";
 import type { Manifest } from "../shared/packages.ts";
 import { quote } from "../shared/quote.ts";
+import { remember } from "../shared/remember.ts";
 import { diskFiles } from "../shared/repository.ts";
 import type { Link } from "../rules/rules.ts";
 
@@ -164,13 +165,4 @@ function installedVersion(directory: string, name: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function remember<Value>(read: (key: string) => Value): (key: string) => Value {
-  const values = new Map<string, Value>();
-  return (key) => {
-    const value = values.get(key) ?? read(key);
-    values.set(key, value);
-    return value;
-  };
 }

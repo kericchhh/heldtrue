@@ -16,6 +16,7 @@ import {
   proofNotChecked,
   toml,
 } from "./repository.helpers.ts";
+import { approval, rule } from "./since.helpers.ts";
 
 const sources = {
   "ui/view.ts": "export {};",
@@ -27,11 +28,7 @@ const sources = {
 };
 const uiWithoutDb = 'boundary = { from = "ui", cannot-import = ["db"] }';
 
-const rule = (id: string, level: string, ...evidence: string[]) =>
-  toml(`[${id}]`, 'promise = "p"', `level = "${level}"`, ...evidence);
 const reworded = (text: string) => text.replace('promise = "p"', 'promise = "q"');
-const approval = (at: string, change: string) =>
-  `${at} needs approval: ${change} (fix: ask the user if this was on purpose)\n`;
 
 test("removing a rule, its evidence or its wording fails for block and warns for warn", () => {
   for (const [level, prefix, expect] of [

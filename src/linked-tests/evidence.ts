@@ -3,6 +3,7 @@ import { createCaller } from "./call.ts";
 import type { Caller, Limits, RunResult, TestReport } from "./call.ts";
 import { findTargets } from "./runners.ts";
 import type { Target } from "./runners.ts";
+import { isNamed, PATH_SEPARATOR } from "./names.ts";
 import type { LinkProblem } from "../rules/link-targets.ts";
 import { quote, quoteForShell } from "../shared/quote.ts";
 import type { Problem } from "../shared/problem.ts";
@@ -26,7 +27,6 @@ interface JudgedTest {
 
 type Describe = (names: string, rerun: string, unrun: Finding) => Finding;
 
-const PATH_SEPARATOR = " > ";
 const FIVE_MINUTES = 5 * 60 * 1000;
 const TEN_SECONDS = 10 * 1000;
 const RAN: ReadonlySet<TestReport["outcome"]> = new Set(["passed", "flaky", "failed"]);
@@ -164,10 +164,6 @@ function judgeFile(
       fix: 'link a test or describe name, or a path like "a > b"',
     },
   ];
-}
-
-function isNamed(path: readonly string[], name: string): boolean {
-  return path.some((part, index) => part === name || path.slice(0, index + 1).join(PATH_SEPARATOR) === name);
 }
 
 function judgeTests(tests: readonly JudgedTest[], rerun: string, unrun: Finding): readonly Finding[] {
