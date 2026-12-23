@@ -21,12 +21,16 @@ interface Format {
   readonly hint: string;
 }
 
+interface Pattern {
+  readonly literals: readonly string[];
+  readonly tail: string;
+}
+
 const FORMATS: readonly Format[] = [
   { header: "// Vitest Snapshot ", separator: " > ", hint: " > " },
   { header: "// Jest Snapshot ", separator: " ", hint: ": " },
 ];
 const COUNT = / \d+$/u;
-const SPECIAL = /[\\^$.*+?()[\]{}|/]/gu;
 const HEADER_LINE = /^\/\/.*\n?/u;
 
 export function selectSnapshots(
@@ -54,7 +58,7 @@ function keepEntries(
   if (source === undefined) return undefined;
   const belongsTo = (tests: readonly NamedTest[]) => {
     const patterns = tests.map((test) => toPattern(test, format));
-    return (name: string) => patterns.some((pattern) => pattern.test(name));
+    return (name: string) => patterns.some((pattern) => matches(name, pattern));
   };
   const [isLinked, isOther] = [belongsTo(linked), belongsTo(others)];
   const { statements } = source;
@@ -73,7 +77,25 @@ function readKey(statement: Statement): string | undefined {
   return isStringLiteralLikeNode(key) && isStringLiteralLikeNode(right) ? key.text : undefined;
 }
 
-function toPattern({ path, isGroup }: NamedTest, { separator, hint }: Format): RegExp {
-  const name = path.map((part) => part?.replaceAll(SPECIAL, String.raw`\$&`) ?? ".*").join(separator);
-  return new RegExp(`^${name}(?:${isGroup ? separator : hint}.*)?$`, "su");
+function toPattern({ path, isGroup }: NamedTest, { separator, hint }: Format): Pattern {
+  const literals = [""];
+  for (const [index, part] of path.entries()) {
+    const joint = index === 0 ? "" : separator;
+    const open = `${literals.pop() ?? ""}${joint}`;
+    literals.push(...(part === undefined ? [open, ""] : [open + part]));
+  }
+  return { literals, tail: isGroup ? separator : hint };
+}
+
+function matches(name: string, { literals: [head = "", ...rest], tail }: Pattern): boolean {
+  const last = rest.pop();
+  if (last === undefined) return name === head || name.startsWith(head + tail);
+  if (!name.startsWith(head)) return false;
+  let end = head.length;
+  for (const literal of rest) {
+    const at = name.indexOf(literal, end);
+    if (at === -1) return false;
+    end = at + literal.length;
+  }
+  return name.includes(last + tail, end) || (name.endsWith(last) && name.length - last.length >= end);
 }
