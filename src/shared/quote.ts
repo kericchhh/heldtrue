@@ -23,6 +23,10 @@ export function escapeControls(text: string): string {
   return text.replaceAll(UNPRINTABLE, escapeUnits);
 }
 
+export function renderLines(lines: readonly string[]): string {
+  return lines.map((line) => `${escapeControls(line)}\n`).join("");
+}
+
 function escapeUnits(character: string): string {
   return character
     .split("")

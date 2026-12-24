@@ -2,6 +2,7 @@ import { fork } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { beforeInterrupt } from "../shared/interrupt.ts";
 import type { Reply, Request } from "./in-runner/child.ts";
 
 export interface TestReport {
@@ -43,7 +44,6 @@ export interface Caller {
 }
 
 const CHILD = fileURLToPath(new URL(`in-runner/child${extname(import.meta.filename)}`, import.meta.url));
-const INTERRUPTS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const VITEST_ENV = { TEST: "true", VITEST: "true" };
 
 export function createCaller(root: string, { timeoutMs, configTimeoutMs }: Limits): Caller {
@@ -99,11 +99,9 @@ function startChild(job: Call["job"], cwd: string, nodeOptions: readonly string[
     execArgv: [...nodeOptions],
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
-  const interrupt = (signal: NodeJS.Signals) => {
+  const allowInterrupt = beforeInterrupt(() => {
     killGroup(child);
-    process.kill(process.pid, signal);
-  };
-  for (const signal of INTERRUPTS) process.once(signal, interrupt);
+  });
   const ended = new Promise<Failure>((resolve) => {
     for (const event of ["error", "exit"])
       child.on(event, () => {
@@ -130,7 +128,7 @@ function startChild(job: Call["job"], cwd: string, nodeOptions: readonly string[
     },
     isAlive: () => child.connected,
     stop: () => {
-      for (const signal of INTERRUPTS) process.off(signal, interrupt);
+      allowInterrupt();
       killGroup(child);
     },
   };

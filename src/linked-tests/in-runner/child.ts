@@ -1,4 +1,5 @@
 import type { ModuleReport } from "../call.ts";
+import { hasKeys } from "../../shared/record.ts";
 
 const JOBS = {
   jest: async (files: readonly string[]) => (await import("./jest-files.ts")).runFiles(files),
@@ -31,5 +32,5 @@ for (;;) {
 }
 
 function isRequest(message: unknown): message is Request {
-  return typeof message === "object" && message !== null && "job" in message;
+  return hasKeys(message, "job");
 }

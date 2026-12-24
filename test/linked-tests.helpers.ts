@@ -2,7 +2,7 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe } from "node:test";
 import { fileURLToPath } from "node:url";
-import { cli, invoker, makeRepository, toml } from "./repository.helpers.ts";
+import { cli, invoker, makeRepository, rule } from "./repository.helpers.ts";
 
 type Files = Readonly<Record<string, string>>;
 
@@ -53,8 +53,7 @@ export const passing = 'import { test } from "vitest";\ntest("fine", () => {});\
 export const manifest = (...names: string[]) =>
   JSON.stringify({ devDependencies: Object.fromEntries(names.map((name) => [name, "*"])) });
 
-export const evidence = (id: string, level: string, link: string) =>
-  toml(`[${id}]`, 'promise = "p"', `level = "${level}"`, `test = "${link}"`);
+export const evidence = (id: string, level: string, link: string) => rule(id, level, `test = "${link}"`);
 
 export const counting = (outside: string) =>
   `const { appendFileSync, readFileSync } = process.getBuiltinModule("node:fs");

@@ -1,6 +1,7 @@
 import { globSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { join } from "node:path";
+import { isRecord } from "./record.ts";
 
 export interface Packages {
   readonly isWorkspace: (specifier: string) => boolean;
@@ -42,6 +43,10 @@ export function lists(manifest: Manifest, name: string): boolean {
   });
 }
 
+export function scriptOf({ scripts }: Manifest, name: string): string {
+  return isRecord(scripts) ? String(scripts[name]) : "";
+}
+
 export function readManifest(path: string): readonly Manifest[] {
   try {
     const manifest: unknown = JSON.parse(readFileSync(path, "utf8"));
@@ -49,8 +54,4 @@ export function readManifest(path: string): readonly Manifest[] {
   } catch {
     return [];
   }
-}
-
-export function isRecord(value: unknown): value is Manifest {
-  return typeof value === "object" && value !== null;
 }

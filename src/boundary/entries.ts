@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { globSync, readdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Packages } from "../shared/packages.ts";
-import { isInside, locateFile } from "../shared/repository.ts";
+import { ancestorsOf, isInside, locateFile } from "../shared/repository.ts";
 
 export type Entry =
   | { readonly kind: "files"; readonly files: ReadonlySet<string> }
@@ -40,8 +40,7 @@ export function findFiles(realRoot: string, entry: string): ReadonlySet<string> 
 
 export function readIgnored(realRoot: string): (file: string) => boolean {
   const ignored = new Set(listIgnored(realRoot));
-  return (file) =>
-    ignored.has(file) || file.split("/").some((_, index, parts) => ignored.has(`${parts.slice(0, index).join("/")}/`));
+  return (file) => ignored.has(file) || ancestorsOf(file).some((directory) => ignored.has(`${directory}/`));
 }
 
 function listIgnored(cwd: string): readonly string[] {

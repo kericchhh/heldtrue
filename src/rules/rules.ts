@@ -1,14 +1,16 @@
 import { win32 } from "node:path";
 import { abbreviate, quote } from "../shared/quote.ts";
 import { fail, mapValue, succeed } from "../shared/result.ts";
-import type { Result, SourceError } from "../shared/result.ts";
+import type { Result } from "../shared/result.ts";
 import { suggestKey } from "./suggest.ts";
 import { readToml, tableFields } from "./toml.ts";
 import type { TomlField } from "./toml.ts";
 
 export type Level = "warn" | "block";
 
-export const EVIDENCE_KINDS = ["test", "prove", "boundary"] as const;
+export const LINK_KINDS = ["test", "prove"] as const;
+export const EVIDENCE_KINDS = [...LINK_KINDS, "boundary"] as const;
+export type LinkKind = (typeof LINK_KINDS)[number];
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
 export interface Link {
@@ -42,25 +44,30 @@ export interface Rule {
   readonly boundary?: Boundary;
 }
 
-type RuleDraft = Partial<Omit<Rule, "id" | "line">>;
-type BoundaryDraft = Partial<Omit<ImportBoundary, "line"> & { readonly links: readonly LinkBoundary[] }>;
-type FieldReader<Draft, Key> = (draft: Draft, key: Key, field: TomlField) => Result<Draft>;
+export interface RulesSource {
+  readonly text: string;
+  readonly rules: readonly Rule[];
+}
 
-const RULE_KEYS = ["promise", "level", ...EVIDENCE_KINDS] as const;
-const BOUNDARY_KEYS = ["from", "cannot-import", "owner", "derived"] as const;
+type RuleFields = Omit<Rule, "id" | "line">;
+type BoundaryFields = Omit<ImportBoundary, "line"> & Readonly<Record<LinkBoundary["key"], LinkBoundary>>;
+type FieldReaders<Fields> = Readonly<Record<string, (field: TomlField) => Result<Partial<Fields>>>>;
+
 const DEFAULT_LEVEL: Level = "warn";
 const DOT_SEGMENT_OR_TRAILING_SLASH = /(^|[\\/])\.\.?([\\/]|$)|[\\/]$/u;
-const LINE_BREAKS = /[\n\r\v\f\u0085\u2028\u2029]+/gu;
 
-type RuleKey = (typeof RULE_KEYS)[number];
-type BoundaryKey = (typeof BOUNDARY_KEYS)[number];
-
-const RULE_READERS: Readonly<Record<RuleKey, (field: TomlField) => Result<RuleDraft>>> = {
+const RULE_READERS: FieldReaders<RuleFields> = {
   promise: (field) => mapValue(readText(field), (promise) => ({ promise })),
   level: (field) => mapValue(readLevel(field), (level) => ({ level })),
   test: (field) => mapValue(readLink(field), (test) => ({ test })),
   prove: (field) => mapValue(readLink(field), (prove) => ({ prove })),
   boundary: (field) => mapValue(readBoundary(field), (boundary) => ({ boundary })),
+};
+const BOUNDARY_READERS: FieldReaders<BoundaryFields> = {
+  from: (field) => mapValue(readText(field), (from) => ({ from })),
+  "cannot-import": (field) => mapValue(readTextList(field), (cannotImport) => ({ cannotImport })),
+  owner: (field) => mapValue(readNamedLink("owner", field), (owner) => ({ owner })),
+  derived: (field) => mapValue(readNamedLink("derived", field), (derived) => ({ derived })),
 };
 
 export function parseRules(source: string): Result<readonly Rule[]> {
@@ -75,10 +82,6 @@ export function parseRules(source: string): Result<readonly Rule[]> {
   return succeed(rules);
 }
 
-export function formatRuleError(file: string, { line, message }: SourceError): string {
-  return `${file}:${line}: ${message}`.replaceAll(LINE_BREAKS, " ");
-}
-
 function readRule(field: TomlField): Result<Rule> {
   const { key: id, line } = field;
   if (!isKebabCase(id)) {
@@ -89,11 +92,11 @@ function readRule(field: TomlField): Result<Rule> {
     const name = abbreviate(id);
     return fail(line, `"${name}" must be a rule table, written as [${name}]`);
   }
-  const draft = readFields(fields, RULE_KEYS, {}, readRuleField);
+  const draft = readFields(fields, RULE_READERS);
   return draft.ok ? completeRule(id, line, draft.value) : draft;
 }
 
-function completeRule(id: string, line: number, draft: RuleDraft): Result<Rule> {
+function completeRule(id: string, line: number, draft: Partial<RuleFields>): Result<Rule> {
   const { promise, level = DEFAULT_LEVEL, ...evidence } = draft;
   if (promise === undefined) return fail(line, `rule ${quote(id)} is missing "promise"`);
   if (Object.keys(evidence).length === 0) {
@@ -102,32 +105,23 @@ function completeRule(id: string, line: number, draft: RuleDraft): Result<Rule> 
   return succeed({ id, line, promise, level, ...evidence });
 }
 
-function readRuleField(draft: RuleDraft, key: RuleKey, field: TomlField): Result<RuleDraft> {
-  return mapValue(RULE_READERS[key](field), (part) => ({ ...draft, ...part }));
-}
-
 function readBoundary(field: TomlField): Result<Boundary> {
   const fields = tableFields(field);
   if (fields === undefined) {
     return fail(field.line, '"boundary" must be a table with "derived", "owner" or "from" and "cannot-import"');
   }
-  const draft = readFields(fields, BOUNDARY_KEYS, {}, readBoundaryField);
+  const draft = readFields(fields, BOUNDARY_READERS);
   if (!draft.ok) return draft;
-  const { from, cannotImport, links: [link, ...others] = [] } = draft.value;
+  const { from, cannotImport, owner, derived } = draft.value;
+  const link = owner ?? derived;
   if (link !== undefined) {
-    return from === undefined && cannotImport === undefined && others.length === 0
+    return Object.keys(draft.value).length === 1
       ? succeed({ ...link, line: field.line })
       : fail(field.line, '"boundary" must have either "derived", "owner" or "from" and "cannot-import"');
   }
   if (from === undefined) return fail(field.line, '"boundary" is missing "from"');
   if (cannotImport === undefined) return fail(field.line, '"boundary" is missing "cannot-import"');
   return succeed({ from, cannotImport, line: field.line });
-}
-
-function readBoundaryField(draft: BoundaryDraft, key: BoundaryKey, field: TomlField): Result<BoundaryDraft> {
-  if (key === "from") return mapValue(readText(field), (from) => ({ ...draft, from }));
-  if (key === "cannot-import") return mapValue(readTextList(field), (cannotImport) => ({ ...draft, cannotImport }));
-  return mapValue(readNamedLink(key, field), (link) => ({ ...draft, links: [...(draft.links ?? []), link] }));
 }
 
 function readNamedLink(key: LinkBoundary["key"], field: TomlField): Result<LinkBoundary> {
@@ -139,19 +133,14 @@ function readNamedLink(key: LinkBoundary["key"], field: TomlField): Result<LinkB
     : succeed({ key, file, name, line });
 }
 
-function readFields<Draft, Key extends string>(
-  fields: readonly TomlField[],
-  knownKeys: readonly Key[],
-  emptyDraft: Draft,
-  readField: FieldReader<Draft, Key>,
-): Result<Draft> {
-  let draft = emptyDraft;
+function readFields<Fields>(fields: readonly TomlField[], readers: FieldReaders<Fields>): Result<Partial<Fields>> {
+  const draft: Partial<Fields> = {};
   for (const field of fields) {
-    const key = knownKeys.find((known) => known === field.key);
-    if (key === undefined) return rejectUnknownKey(field, knownKeys);
-    const next = readField(draft, key, field);
-    if (!next.ok) return next;
-    draft = next.value;
+    const read = Object.hasOwn(readers, field.key) ? readers[field.key] : undefined;
+    if (read === undefined) return rejectUnknownKey(field, Object.keys(readers));
+    const part = read(field);
+    if (!part.ok) return part;
+    Object.assign(draft, part.value);
   }
   return succeed(draft);
 }
@@ -165,7 +154,7 @@ function readTextList({ key, line, value }: TomlField): Result<readonly string[]
 }
 
 function readLevel({ line, value }: TomlField): Result<Level> {
-  return isLevel(value) ? succeed(value) : fail(line, '"level" must be "warn" or "block"');
+  return value === "warn" || value === "block" ? succeed(value) : fail(line, '"level" must be "warn" or "block"');
 }
 
 function readLink({ key, line, value }: TomlField): Result<Link> {
@@ -202,10 +191,6 @@ function isRepositoryPath(value: unknown): value is string {
 
 function isTextList(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.length > 0 && value.every(isText);
-}
-
-function isLevel(value: unknown): value is Level {
-  return value === "warn" || value === "block";
 }
 
 function isKebabCase(text: string): boolean {

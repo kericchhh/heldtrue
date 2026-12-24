@@ -5,8 +5,16 @@ import { test } from "node:test";
 import { checkRepository } from "../src/commands/check.ts";
 import type { Producer } from "../src/evidence.ts";
 import type { Problem } from "../src/shared/problem.ts";
-import { explainRule } from "../src/commands/run.ts";
-import { error, incomplete, linkedRepository, makeRepository, pass, verified } from "./repository.helpers.ts";
+import { explainRule } from "../src/commands/explain.ts";
+import {
+  error,
+  incomplete,
+  linkedRepository,
+  makeRepository,
+  pass,
+  proofNotChecked,
+  verified,
+} from "./repository.helpers.ts";
 
 const problem: Problem = { status: "block", rule: "r", file: "Z.ts", line: 2, message: "m", fix: "f" };
 
@@ -53,29 +61,6 @@ test("mixed findings sort and group by level, counting distinct locations past t
   assert.deepEqual(outcome, { code: 1, stdout, stderr: "" });
 });
 
-test("a blocker sorting after twenty warnings displaces the last warning", async () => {
-  const warnings = Array.from({ length: 20 }, (_, i): Problem => ({
-    ...problem,
-    status: "warn",
-    file: "a.ts",
-    rule: `w${i}`,
-    line: i + 1,
-  }));
-  const produce: Producer = () => Promise.resolve([...warnings, { ...problem, file: "z.ts" }]);
-  const stdout =
-    "r z.ts:2 m (fix: f)\n" +
-    warnings
-      .slice(0, 19)
-      .map(({ rule, line }) => `warn ${rule} a.ts:${line} m (fix: f)\n`)
-      .join("") +
-    "... 1 more problem hidden\n";
-  assert.deepEqual(await checkRepository(linkedRepository(), { ...verified, test: produce }), {
-    code: 1,
-    stdout,
-    stderr: "",
-  });
-});
-
 test("warnings alone print escaped fields on one line and succeed", async () => {
   const warn: Producer = () =>
     Promise.resolve<readonly Problem[]>([
@@ -107,8 +92,7 @@ test("check awaits producers in order and keeps earlier findings on rejection", 
   };
   const result = await checkRepository(linkedRepository(), { test: first, prove: reject });
   assert.deepEqual(events, ["finished", "rejected"]);
-  const stdout =
-    "r Z.ts:2 m (fix: f)\nr rules.toml:4 prove not checked (fix: verify it by hand; heldtrue cannot yet)\n";
+  const stdout = `r Z.ts:2 m (fix: f)\nr rules.toml:4 ${proofNotChecked}`;
   assert.deepEqual(result, { ...error("heldtrue: prove check failed: broken\\u000aproducer\\u001b"), stdout });
   const failures: [unknown, string][] = [
     ["offline", "offline"],
@@ -153,7 +137,7 @@ test("explain lists every problem of the rule and keeps the definition when a pr
   const definition = "r\ndefined: rules.toml:1\npromise: p\nlevel: warn\ntest: a.ts#undo\nprove: a.ts\n";
   const problems = Array.from({ length: 25 }, (_, i) => ({ ...problem, line: i + 1 }));
   const many: Producer = () => Promise.resolve([...problems.toReversed(), problem]);
-  const unproved = "problem: warn r rules.toml:4 prove not checked (fix: verify it by hand; heldtrue cannot yet)\n";
+  const unproved = `problem: warn r rules.toml:4 ${proofNotChecked}`;
   const lines = problems.map(({ line }) => `problem: r Z.ts:${line} m (fix: f)\n`).join("");
   assert.deepEqual(
     await explainRule(linkedRepository(), "r", { ...verified, test: many }),

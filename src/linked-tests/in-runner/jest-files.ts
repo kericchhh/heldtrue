@@ -7,6 +7,7 @@ import { recordCircus, usesDefaults } from "./jest-circus.ts";
 import type { CircusModule, CircusRun, Runners } from "./jest-circus.ts";
 import type { ModuleReport } from "../call.ts";
 import { compareText } from "../../shared/compare-text.ts";
+import { hasKeys } from "../../shared/record.ts";
 
 type RunCli = typeof Jest.runCLI;
 type Results = Awaited<ReturnType<RunCli>>["results"];
@@ -125,17 +126,17 @@ function sortTests(tests: readonly QueuedTest[]): readonly QueuedTest[] {
 }
 
 function isCore(module: unknown): module is Core {
-  return typeof module === "object" && module !== null && "runCLI" in module && "SearchSource" in module;
+  return hasKeys(module, "runCLI", "SearchSource");
 }
 
 function isConfig(module: unknown): module is JestConfig {
-  return typeof module === "object" && module !== null && "readConfigs" in module && "defaults" in module;
+  return hasKeys(module, "readConfigs", "defaults");
 }
 
 function isSequencer(module: unknown): module is SequencerModule {
-  return typeof module === "object" && module !== null && "default" in module;
+  return hasKeys(module, "default");
 }
 
 function isCircus(module: unknown): module is CircusModule {
-  return typeof module === "object" && module !== null && "default" in module;
+  return hasKeys(module, "default");
 }

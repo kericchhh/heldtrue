@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Vite } from "vitest/node";
+import { hasKeys } from "../../shared/record.ts";
 
 export async function hasTestSettings(): Promise<boolean> {
   const root = process.cwd();
@@ -21,5 +22,5 @@ export async function hasTestSettings(): Promise<boolean> {
 }
 
 function isVite(module: unknown): module is typeof Vite {
-  return typeof module === "object" && module !== null && "resolveConfig" in module;
+  return hasKeys(module, "resolveConfig");
 }

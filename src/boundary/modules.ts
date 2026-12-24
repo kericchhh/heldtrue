@@ -2,6 +2,7 @@ import { isBuiltin } from "node:module";
 import { dirname, join } from "node:path";
 import type { Compiler, ModuleFacts, Reference } from "../compiler/compiler.ts";
 import type { Packages } from "../shared/packages.ts";
+import { remember } from "../shared/remember.ts";
 import { isFile, locateFile } from "../shared/repository.ts";
 
 export interface Target {
@@ -23,6 +24,13 @@ export interface Project {
   readonly modules: Modules;
 }
 
+interface Opened {
+  readonly root: string;
+  readonly installedIn: string;
+  readonly compiler: Compiler;
+  readonly packages: Packages;
+}
+
 interface StarredNames {
   readonly providers: ReadonlyMap<string, readonly Target[]>;
   readonly opaque: readonly Target[];
@@ -35,7 +43,7 @@ const NO_FACTS: ModuleFacts = {
   required: [],
   hasUnknownNames: true,
 };
-const CODE_FILE = /\.[cm]?[jt]sx?$/u;
+export const CODE_FILE = /\.[cm]?[jt]sx?$/u;
 const DECLARATION_FILE = /\.d\.([^/]+\.)?[cm]?ts$/u;
 const SCRIPT_EXTENSIONS = [".js", ".mjs", ".cjs", ".jsx"];
 const PACKAGE_SPECIFIER = /^(@[a-zA-Z0-9~-][\w.~-]*\/)?[a-zA-Z0-9][\w.~-]*(\/|$)/u;
@@ -47,19 +55,23 @@ export function isCode(file: string): boolean {
   return CODE_FILE.test(file) && !file.split("/").includes("node_modules");
 }
 
-export function openModules(root: string, compiler: Compiler, packages: Packages): Modules {
-  const facts = new Map<string, ModuleFacts>();
-  const starredNames = new Map<string, StarredNames>();
-  const resolve = openResolver(root, compiler, packages);
-  const read = (file: string) =>
-    remember(facts, file, () => (isCode(file) ? compiler.read(join(root, file)) : NO_FACTS));
-  const starred = (file: string) => remember(starredNames, file, () => readStarred({ read, resolve }, file));
+export function openModules({ root, installedIn, compiler, packages }: Opened): Modules {
+  const resolve = openResolver({ root, installedIn, compiler, packages });
+  const read = remember((file: string) => (isCode(file) ? compiler.read(join(root, file)) : NO_FACTS));
+  const starred = remember((file: string) => readStarred({ read, resolve }, file));
   return { read, resolve, starred };
 }
 
-function openResolver(root: string, compiler: Compiler, packages: Packages): Modules["resolve"] {
-  const targets = new Map<string, Target>();
-  const located = new Map<string, Pick<Target, "file" | "declaration">>();
+function openResolver({ root, installedIn, compiler, packages }: Opened): Modules["resolve"] {
+  const locatePackageFile = (path: string) => {
+    const file = locateFile(installedIn, path);
+    return file?.split("/").includes("node_modules") === true ? file : undefined;
+  };
+  const locateAny = (path: string) => locateFile(root, path) ?? locatePackageFile(path);
+  const locateSource = remember((path: string) => ({
+    file: locateAny(findSource(path)),
+    declaration: locateAny(path),
+  }));
 
   const isUnfollowed = (specifier: string): boolean =>
     RELATIVE.test(specifier) ||
@@ -75,7 +87,7 @@ function openResolver(root: string, compiler: Compiler, packages: Packages): Mod
       : resolution;
   };
 
-  const findTarget = (file: string, reference: Reference): Target => {
+  return remember((file: string, reference: Reference): Target => {
     const { specifier, isRequire } = reference;
     const written = locate(file, reference);
     const { path, isAlias } =
@@ -83,25 +95,8 @@ function openResolver(root: string, compiler: Compiler, packages: Packages): Mod
         ? locate(file, { specifier: specifier.replace(QUERY, ""), isRequire })
         : written;
     if (path === undefined) return { specifier, isMissing: isAlias || isUnfollowed(specifier) };
-    const files = remember(located, path, () => ({
-      file: locateFile(root, findSource(path)),
-      declaration: locateFile(root, path),
-    }));
-    return { specifier, isMissing: false, ...files };
-  };
-
-  return (file, reference) => {
-    const key = JSON.stringify([file, reference.specifier, reference.isRequire]);
-    return remember(targets, key, () => findTarget(file, reference));
-  };
-}
-
-function remember<Value>(known: Map<string, Value>, key: string, make: () => Value): Value {
-  const value = known.get(key);
-  if (value !== undefined) return value;
-  const made = make();
-  known.set(key, made);
-  return made;
+    return { specifier, isMissing: false, ...locateSource(path) };
+  });
 }
 
 function readStarred(modules: Omit<Modules, "starred">, file: string): StarredNames {

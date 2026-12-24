@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type * as VitestNode from "vitest/node";
 import type { ModuleReport, TestReport } from "../call.ts";
 import { compareText } from "../../shared/compare-text.ts";
+import { hasKeys } from "../../shared/record.ts";
 
 const SNAPSHOTS = fileURLToPath(import.meta.resolve("./snapshots.ts")).replace(/\.ts$/u, extname(import.meta.filename));
 const OBSOLETE = "Obsolete snapshots found when no snapshot update is expected.";
@@ -54,7 +55,7 @@ export async function runFiles(files: readonly string[]): Promise<readonly Modul
 }
 
 function isVitestNode(api: unknown): api is typeof VitestNode {
-  return typeof api === "object" && api !== null && "createVitest" in api;
+  return hasKeys(api, "createVitest");
 }
 
 function reportModule(testModule: VitestNode.TestModule, file: string): ModuleReport {
