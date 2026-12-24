@@ -47,12 +47,15 @@ export async function explainRule(root: string, id: string, producers: Producers
   if (rule !== undefined) {
     const definition = renderRule(rule);
     const findings = await findProblems(root, [rule], producers);
-    const status = rule.test === undefined ? "" : `test status: ${testStatus(findings.problems.get("test") ?? [])}\n`;
+    const testStatus = evidenceStatus(findings.problems.get("test")) ?? "tested";
+    const proofStatus = evidenceStatus(findings.problems.get("prove"));
+    const tested = rule.test === undefined ? "" : `test status: ${testStatus}\n`;
+    const proved = proofStatus === undefined ? "" : `proof status: ${proofStatus}\n`;
     const problems = sortProblems([...findings.problems.values()].flat());
     const lines = problems.map((problem) => `problem: ${renderProblem(problem)}\n`);
     return {
       code: findings.failures === "" ? 0 : 2,
-      stdout: definition + status + lines.join(""),
+      stdout: definition + tested + proved + lines.join(""),
       stderr: findings.failures,
     };
   }
@@ -65,11 +68,11 @@ export async function explainRule(root: string, id: string, producers: Producers
   return error(`unknown rule ${quote(id)}${hint}`);
 }
 
-function testStatus(problems: readonly Problem[]): string {
+function evidenceStatus(problems: readonly Problem[] = []): string | undefined {
   const statuses = problems.map(({ status, isFlaky }) =>
-    isFlaky === true ? "flaky" : status === "not checked" ? status : "broken",
+    isFlaky === true ? "flaky" : status === "not checked" || status === "unrun proof" ? "not checked" : "broken",
   );
-  return ["broken", "flaky", "not checked"].find((status) => statuses.some((other) => other === status)) ?? "tested";
+  return ["broken", "flaky", "not checked"].find((status) => statuses.some((other) => other === status));
 }
 
 function renderRule(rule: Rule): string {

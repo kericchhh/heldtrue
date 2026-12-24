@@ -1,6 +1,6 @@
 import type { Level } from "../rules/rules.ts";
 
-export type Status = Level | "broken link" | "not checked";
+export type Status = Level | "broken link" | "not checked" | "unrun proof";
 
 export interface Problem {
   readonly status: Status;

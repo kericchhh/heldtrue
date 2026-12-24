@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -15,10 +15,11 @@ import {
   toml,
   verified,
 } from "./repository.helpers.ts";
+import { boundary, derived, imports as importProblem, worksOut } from "./boundary.helpers.ts";
 import { checkRepository } from "../src/commands/check.ts";
 import { run } from "../src/commands/run.ts";
 
-const notChecked = "not checked (fix: verify it by hand; heldtrue cannot yet)\n";
+const proofNotChecked = "prove not checked (fix: verify it by hand; heldtrue cannot yet)\n";
 const noRunner = "has no supported runner (fix: add vitest 5 or jest 30 to package.json)\n";
 const usage = "usage: heldtrue <command>\n\n  check\n  explain <rule>\n";
 
@@ -60,7 +61,7 @@ test("check reports every broken link and explain works beside them", () => {
     heldtrue(root, "explain", "a"),
     pass(
       "a\ndefined: rules.toml:6\npromise: p\nlevel: block\n" +
-        "test: gone.ts\nprove: a.ts/b\ntest status: broken\n" +
+        "test: gone.ts\nprove: a.ts/b\ntest status: broken\nproof status: broken\n" +
         gone.map((line) => `problem: ${line}`).join(""),
     ),
   );
@@ -68,7 +69,56 @@ test("check reports every broken link and explain works beside them", () => {
     heldtrue(root, "explain", "z"),
     pass(
       "z\ndefined: rules.toml:1\npromise: p\nlevel: warn\n" +
-        `test: a.ts#undo\nprove: a.ts#redo\ntest status: not checked\nproblem: ${redo}problem: ${unchecked}`,
+        `test: a.ts#undo\nprove: a.ts#redo\ntest status: not checked\nproof status: broken\n` +
+        `problem: ${redo}problem: ${unchecked}`,
+    ),
+  );
+});
+
+test("a proof that cannot be run warns on every check and never decides the exit code", () => {
+  const linked = toml("[undo]", 'promise = "p"', 'level = "block"', 'prove = "proofs/undo.lean#restores"');
+  const root = makeRepository({
+    "rules.toml":
+      linked + toml("[redo]", 'promise = "p"', 'prove = "proofs/redo.lean"') + boundary("ui", "block", "ui", "db"),
+    "proofs/undo.lean": "theorem restores : True := trivial",
+    "proofs/redo.lean": "",
+    "ui/view.ts": "export {};",
+    "db/client.ts": "export {};",
+  });
+  const undo = `warn undo rules.toml:4 ${proofNotChecked}`;
+  const redo = `warn redo rules.toml:7 ${proofNotChecked}`;
+  assert.deepEqual(heldtrue(root, "check"), pass(undo + redo));
+  assert.deepEqual(
+    heldtrue(root, "explain", "undo"),
+    pass(
+      "undo\ndefined: rules.toml:1\npromise: p\nlevel: block\nprove: proofs/undo.lean#restores\n" +
+        `proof status: not checked\nproblem: ${undo}`,
+    ),
+  );
+  writeFileSync(join(root, "ui/view.ts"), 'import "../db/client.ts";\n');
+  const crossed = importProblem("ui ui/view.ts:1", '"db/client.ts"');
+  assert.deepEqual(heldtrue(root, "check"), blocked(crossed + undo + redo));
+  writeFileSync(join(root, "proofs/undo.lean"), "theorem restored : True := trivial");
+  const missing =
+    'undo rules.toml:4 prove "proofs/undo.lean" has no "restores" (fix: add it to the file or correct the link)\n';
+  assert.deepEqual(heldtrue(root, "check"), incomplete(missing + crossed + redo));
+});
+
+test("proofs that cannot be run never hide another warning", () => {
+  const proofs = Array.from({ length: 20 }, (_, i) => toml(`[p${i}]`, 'promise = "p"', 'prove = "proof.lean"'));
+  const root = makeRepository({
+    "rules.toml": proofs.join("") + derived("total", "warn", "src/cart.ts#total"),
+    "proof.lean": "",
+    "src/cart.ts": "export const total = (item: { price: number; qty: number }) => item.price * item.qty;",
+    "src/invoice.ts": "export const total = (item: { price: number; qty: number }) => item.price * item.qty;",
+  });
+  const warnings = proofs.map((_, i) => `warn p${i} rules.toml:${i * 3 + 3} ${proofNotChecked}`);
+  assert.deepEqual(
+    heldtrue(root, "check"),
+    pass(
+      worksOut("total src/invoice.ts:1", "total", "src/cart.ts") +
+        warnings.slice(0, 19).join("") +
+        "... 1 more problem hidden\n",
     ),
   );
 });
@@ -131,26 +181,26 @@ test("nested commands use the nearest rules file and explain only the requested 
     heldtrue(cwd, "check"),
     blocked(
       imports.map((line) => `undo ${line}`).join("") +
-        `undo rules.toml:5 prove ${notChecked}` +
         `undo rules.toml:6 test "src/tests/history.ts" ${noRunner}` +
-        `history rules.toml:9 prove ${notChecked}` +
         `2024 rules.toml:12 test ".hidden/ok.ts" ${noRunner}` +
-        `warn 1-2 ${imports[0]}`,
+        `warn 1-2 ${imports[0]}` +
+        `warn undo rules.toml:5 ${proofNotChecked}` +
+        `warn history rules.toml:9 ${proofNotChecked}`,
     ),
   );
   const full = pass(
     "undo\ndefined: rules.toml:1\npromise: Restore state\nlevel: block\ntest: src/tests/history.ts#restores\n" +
-      "prove: src/history.ts#undo\nboundary: ui cannot import pg, db\ntest status: not checked\n" +
+      "prove: src/history.ts#undo\nboundary: ui cannot import pg, db\ntest status: not checked\nproof status: not checked\n" +
       imports.map((line) => `problem: undo ${line}`).join("") +
-      `problem: undo rules.toml:5 prove ${notChecked}` +
-      `problem: undo rules.toml:6 test "src/tests/history.ts" ${noRunner}`,
+      `problem: undo rules.toml:6 test "src/tests/history.ts" ${noRunner}` +
+      `problem: warn undo rules.toml:5 ${proofNotChecked}`,
   );
   assert.deepEqual(heldtrue(cwd, "explain", "undo"), full);
   assert.deepEqual(
     heldtrue(cwd, "explain", "history"),
     pass(
       "history\ndefined: rules.toml:7\npromise: Keep\\u000ahistory\nlevel: warn\nprove: src/empty.ts\n" +
-        `problem: history rules.toml:9 prove ${notChecked}`,
+        `proof status: not checked\nproblem: warn history rules.toml:9 ${proofNotChecked}`,
     ),
   );
   assert.deepEqual(

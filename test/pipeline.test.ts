@@ -153,6 +153,7 @@ test("explain lists every problem of the rule and keeps the definition when a pr
   const definition = "r\ndefined: rules.toml:1\npromise: p\nlevel: warn\ntest: a.ts#undo\nprove: a.ts\n";
   const problems = Array.from({ length: 25 }, (_, i) => ({ ...problem, line: i + 1 }));
   const many: Producer = () => Promise.resolve([...problems.toReversed(), problem]);
+  const unproved = "problem: warn r rules.toml:4 prove not checked (fix: verify it by hand; heldtrue cannot yet)\n";
   const lines = problems.map(({ line }) => `problem: r Z.ts:${line} m (fix: f)\n`).join("");
   assert.deepEqual(
     await explainRule(linkedRepository(), "r", { ...verified, test: many }),
@@ -163,8 +164,8 @@ test("explain lists every problem of the rule and keeps the definition when a pr
     ...error("heldtrue: test check failed: offline"),
     stdout:
       definition +
-      "test status: not checked\n" +
+      "test status: not checked\nproof status: not checked\n" +
       "problem: r rules.toml:3 test not checked (fix: verify it by hand; heldtrue cannot yet)\n" +
-      "problem: r rules.toml:4 prove not checked (fix: verify it by hand; heldtrue cannot yet)\n",
+      unproved,
   });
 });
