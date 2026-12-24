@@ -73,7 +73,7 @@ function isSame({ before, after }: Contents): boolean {
   return before === after;
 }
 
-function readDisk(path: string): string | undefined {
+export function readDisk(path: string): string | undefined {
   try {
     return isFile(path) ? unifyLines(readFileSync(path, "utf8")) : undefined;
   } catch {

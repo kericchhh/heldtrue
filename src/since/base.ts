@@ -11,6 +11,12 @@ import { gitLine, gitWarnings } from "./git.ts";
 import { openTree } from "./tree.ts";
 import type { Tree, TreeFile } from "./tree.ts";
 
+export interface Base {
+  readonly top: string;
+  readonly prefix: string;
+  readonly tree: Tree;
+}
+
 export interface BaseRules {
   readonly own: BaseFile | undefined;
   readonly deleted: readonly BaseFile[];
@@ -29,11 +35,14 @@ type Parsed = RulesSource | { readonly problem: string };
 
 const UNKNOWN_REF = "unknown git ref";
 
-export function readBaseRules(root: string, ref: string): BaseRules {
+export function openBase(root: string, ref: string): Base {
   if (ref.startsWith("-")) throw new Error('a git ref cannot start with "-"');
   const top = gitLine(root, ["rev-parse", "--show-toplevel"]);
   const prefix = gitLine(root, ["rev-parse", "--show-prefix"]);
-  const tree = openTree(root, findMergeBase(root, ref));
+  return { top, prefix, tree: openTree(root, findMergeBase(root, ref)) };
+}
+
+export function readBaseRules({ top, prefix, tree }: Base): BaseRules {
   const files = tree.files.filter(({ path }) => posix.basename(path) === RULES_FILE);
   const readFile = (path: string) => tree.follow(`${prefix}${path}`);
   const own = files.find((candidate) => candidate.path === `${prefix}${RULES_FILE}`);

@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { escapeControls, renderLines } from "../shared/quote.ts";
+import { inTemporaryDirectory } from "../shared/temporary.ts";
 import { gitDiff } from "./git.ts";
 
 export interface FileDiff {
@@ -28,13 +28,10 @@ export function renderDiff({ from, to, before, after, isNewlyLinked = false }: F
 
 function diffTexts(before: string, after: string, context: number): string {
   if (before === after) return "";
-  const directory = mkdtempSync(join(tmpdir(), "heldtrue-"));
-  try {
+  return inTemporaryDirectory((directory) => {
     writeFileSync(join(directory, "before"), before);
     writeFileSync(join(directory, "after"), after);
     const output = gitDiff(directory, [`--unified=${context}`, "before", "after"]);
     return output.slice(output.indexOf("@@"));
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  });
 }

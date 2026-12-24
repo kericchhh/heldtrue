@@ -13,7 +13,7 @@ import type { ImportBoundary, Rule } from "../rules/rules.ts";
 
 type Finding = Pick<Problem, "status" | "message" | "fix">;
 
-const COMPONENT_FILE = /\.(vue|svelte|astro|mdx)$/u;
+export const COMPONENT_FILE = /\.(vue|svelte|astro|mdx)$/u;
 
 export interface Scope {
   readonly rule: Rule;

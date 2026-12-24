@@ -4,6 +4,9 @@ import { once } from "node:events";
 import { cli, heldtrue } from "./repository.helpers.ts";
 
 export const checkSinceMain = (cwd: string, ...args: string[]) => heldtrue(cwd, "check", "--since", "main", ...args);
+export const existing = (count: number) =>
+  `${count} existing problem${count === 1 ? "" : "s"} not shown (already at the merge base)\n`;
+export const unknownBase = "the merge base could not be checked, so existing problems are listed\n";
 export const request = (cwd: string, id: string, reason: string) =>
   heldtrue(cwd, "request", id, "--since", "main", "--reason", reason);
 

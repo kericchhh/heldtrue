@@ -28,25 +28,30 @@ export async function checkRepository(root: string, producers: Producers, since?
   if (since !== undefined) {
     const { withChanges } = await import("./compare.ts");
     const { describeOpenChange, isOpen } = await import("../since/problems.ts");
-    return withChanges(root, since.ref, (changes, { rules }) => {
+    const { splitExisting } = await import("../since/existing.ts");
+    return withChanges(root, since.ref, async (changes, { rules }, base) => {
       const approvals = changes.filter(isOpen).map((change) => describeOpenChange(change, since));
-      return checkRules(root, rules, producers, approvals);
+      const { problems, failures } = await findProblems(root, rules, producers);
+      const { added, existing } = await splitExisting(base, rules, problems.get("boundary") ?? []);
+      const outcome = describeFindings({ problems: new Map([...problems, ["boundary", added]]), failures }, approvals);
+      return { ...outcome, stdout: outcome.stdout + countExisting(existing) };
     });
   }
   const source = loadRules(root);
-  return source.ok ? checkRules(root, source.value.rules, producers) : describeLoadFailure(source.error);
+  if (!source.ok) return describeLoadFailure(source.error);
+  return describeFindings(await findProblems(root, source.value.rules, producers));
 }
 
-async function checkRules(
-  root: string,
-  rules: readonly Rule[],
-  producers: Producers,
-  approvals: readonly Problem[] = [],
-): Promise<CommandOutcome> {
-  const { problems: found, failures } = await findProblems(root, rules, producers);
+function describeFindings({ problems: found, failures }: Findings, approvals: readonly Problem[] = []): CommandOutcome {
   const problems = [...approvals, ...[...found.values()].flat()];
   const code = failures === "" ? exitCodeFor(problems) : 2;
   return { code, stdout: renderProblems(problems), stderr: failures };
+}
+
+function countExisting(count: number | undefined): string {
+  if (count === undefined) return "the merge base could not be checked, so existing problems are listed\n";
+  if (count === 0) return "";
+  return `${count} existing problem${count === 1 ? "" : "s"} not shown (already at the merge base)\n`;
 }
 
 export async function findProblems(root: string, rules: readonly Rule[], producers: Producers): Promise<Findings> {

@@ -12,14 +12,24 @@ export function git(cwd: string, args: readonly string[], negativeAnswer = descr
 
 export function gitDiff(cwd: string, args: readonly string[]): string {
   const options = ["--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--text"];
-  return runGit(cwd, ["-c", "core.autocrlf=false", "diff", ...options, ...args], true).stdout.toString();
+  return runGit(cwd, ["-c", "core.autocrlf=false", "diff", ...options, ...args], {
+    toleratesWarnings: true,
+  }).stdout.toString();
+}
+
+export function gitBatch(cwd: string, args: readonly string[], lines: readonly string[]): Buffer {
+  return runGit(cwd, args, { input: lines.map((line) => `${line}\n`).join("") }).stdout;
 }
 
 export function gitWarnings(cwd: string, args: readonly string[]): string {
   return runGit(cwd, args).stderr.toString();
 }
 
-function runGit(cwd: string, args: readonly string[], toleratesWarnings = false) {
+function runGit(
+  cwd: string,
+  args: readonly string[],
+  { toleratesWarnings = false, input }: { readonly toleratesWarnings?: boolean; readonly input?: string } = {},
+) {
   const inherited = Object.entries(process.env).filter(([name]) => !REPOSITORY_OVERRIDES.test(name));
   const { error, status, stdout, stderr } = spawnSync(
     "git",
@@ -27,8 +37,9 @@ function runGit(cwd: string, args: readonly string[], toleratesWarnings = false)
     {
       cwd,
       env: { ...Object.fromEntries(inherited), GIT_GRAFT_FILE: devNull, LC_ALL: "C" },
+      input,
       maxBuffer: Infinity,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
     },
   );
   if (error !== undefined) {

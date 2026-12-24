@@ -21,7 +21,12 @@ interface Boundaries {
   readonly derived: readonly LinkedRule[];
 }
 
-export const checkBoundaries: Producer = ({ root: givenRoot, rules, fail }) => {
+export const checkBoundaries: Producer = (context) => Promise.resolve(findBoundaryProblems(context));
+
+export function findBoundaryProblems(
+  { root: givenRoot, rules, fail }: Parameters<Producer>[0],
+  installedIn = givenRoot,
+): readonly Problem[] {
   const root = realpathSync.native(givenRoot);
   const packages = openPackages(root);
   const problems: Problem[] = [];
@@ -47,21 +52,22 @@ export const checkBoundaries: Producer = ({ root: givenRoot, rules, fail }) => {
       });
     }
   }
-  if (scopes.length + links.length === 0) return Promise.resolve(problems);
+  if (scopes.length + links.length === 0) return problems;
 
   const owned = links.filter(({ link }) => link.key === "owner");
   const derived = links.filter(({ link }) => link.key === "derived");
   let compiler: Compiler | undefined;
   try {
     compiler = openCompiler(root);
-    checkAll({ root, compiler, modules: openModules(root, compiler, packages) }, { scopes, owned, derived }, attempt);
+    const modules = openModules({ root, installedIn: realpathSync.native(installedIn), compiler, packages });
+    checkAll({ root, compiler, modules }, { scopes, owned, derived }, attempt);
   } catch (cause) {
     for (const { rule } of [...scopes, ...owned, ...derived]) fail(rule, cause);
   } finally {
     compiler?.close();
   }
-  return Promise.resolve(problems);
-};
+  return problems;
+}
 
 function checkAll(project: Project, { scopes, owned, derived }: Boundaries, attempt: Attempt): void {
   for (const scope of scopes) {

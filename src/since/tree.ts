@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { ancestorsOf } from "../shared/repository.ts";
-import { git } from "./git.ts";
+import { git, gitBatch } from "./git.ts";
 
 export interface TreeFile {
   readonly path: string;
@@ -12,10 +12,12 @@ export interface TreeFile {
 export interface Tree {
   readonly files: readonly TreeFile[];
   readonly read: (file: TreeFile) => Buffer;
+  readonly readAll: (files: readonly TreeFile[]) => ReadonlyMap<string, Buffer>;
   readonly follow: (path: string) => string | undefined;
 }
 
 const TREE_ENTRY = /^(\d+) \w+ (\w+)\t(.+)$/su;
+const BATCH_HEADER = /^\w+ blob (\d+)$/u;
 const REGULAR_FILE_MODE = "100";
 const LINK_MODE = "120000";
 const MAX_LINKS = 40;
@@ -46,5 +48,21 @@ export function openTree(root: string, commit: string): Tree {
     }
     return undefined;
   };
-  return { files, read, follow };
+  return { files, read, readAll: (wanted) => readObjects(root, wanted), follow };
+}
+
+function readObjects(root: string, files: readonly TreeFile[]): ReadonlyMap<string, Buffer> {
+  const objects = [...new Set(files.map(({ object }) => object))];
+  const output = gitBatch(root, ["cat-file", "--batch"], objects);
+  let at = 0;
+  return new Map(
+    objects.map((object) => {
+      const start = output.indexOf("\n", at) + 1;
+      const [, size] = BATCH_HEADER.exec(output.toString("latin1", at, start - 1)) ?? [];
+      if (size === undefined) throw new Error("git cannot read a file");
+      const end = start + Number(size);
+      at = end + 1;
+      return [object, output.subarray(start, end)];
+    }),
+  );
 }

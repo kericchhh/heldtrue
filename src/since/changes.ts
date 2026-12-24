@@ -6,6 +6,7 @@ import { compareText } from "../shared/compare-text.ts";
 import { quote } from "../shared/quote.ts";
 import { unifyLines } from "../shared/unify-lines.ts";
 import { readBaseRules } from "./base.ts";
+import type { Base } from "./base.ts";
 import type { FileDiff } from "./diff.ts";
 import { openLinkedFiles } from "./linked-files.ts";
 import type { ReadParts } from "./linked-files.ts";
@@ -26,8 +27,8 @@ interface Difference {
   readonly after: unknown;
 }
 
-export function findChanges(root: string, ref: string, { text, rules }: RulesSource): readonly Change[] {
-  const { own, deleted, readFile } = readBaseRules(root, ref);
+export function findChanges(root: string, base: Base, { text, rules }: RulesSource): readonly Change[] {
+  const { own, deleted, readFile } = readBaseRules(base);
   if (own === undefined) return [];
   const before = new Map(own.rules.map((rule) => [rule.id, rule]));
   const after = new Set(rules.map(({ id }) => id));
