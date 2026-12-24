@@ -1,0 +1,103 @@
+# Running heldtrue in CI
+
+A check on your own machine can be skipped. To keep a weakened promise out of `main`, run it in CI and protect the branch.
+
+**Branch protection is required.** Without it heldtrue is not tamper-proof: anyone who can push to `main`, including an agent using your token, can get round every check below.
+
+## Workflow
+
+Save this as `.github/workflows/heldtrue.yml`. heldtrue is not published to npm yet, so the workflow builds it from a commit you choose. Put that commit's full hash in `HELDTRUE_COMMIT`.
+
+```yaml
+name: heldtrue
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: heldtrue-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  heldtrue:
+    name: heldtrue
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: |
+          git clone https://github.com/kericchhh/heldtrue "$RUNNER_TEMP/heldtrue"
+          git -C "$RUNNER_TEMP/heldtrue" checkout --detach "$HELDTRUE_COMMIT"
+          npm --prefix "$RUNNER_TEMP/heldtrue" ci --ignore-scripts
+          npm --prefix "$RUNNER_TEMP/heldtrue" run build
+        env:
+          HELDTRUE_COMMIT: put-a-full-commit-hash-here
+      - run: npm ci
+      - run: node "$RUNNER_TEMP/heldtrue/dist/cli.js" check --since "$SINCE" --require-approval
+        env:
+          SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.before }}
+```
+
+- `fetch-depth: 0` is needed. A shallow checkout has no merge base, and `check` exits 2.
+- `npm ci` installs your project's dependencies, which linked tests and boundary rules need.
+- A pull request is compared with its target branch, and a push to `main` with the commit before it.
+- If `rules.toml` is in a subfolder, run the last step from that folder.
+
+## Protect the branch
+
+In the repository settings, add a ruleset or branch protection rule for `main`:
+
+1. Require a pull request before merging.
+2. Require the `heldtrue` status check to pass.
+3. Do not let anyone bypass the rule.
+
+A pull request runs its own copy of the workflow, so it can change or remove the check. With more than one person, also require review from code owners and add this to `.github/CODEOWNERS`, with your own name:
+
+```text
+/.github/         @your-name
+/rules.toml       @your-name
+/approvals.toml   @your-name
+```
+
+GitHub does not let you approve your own pull request. If you work alone, leave code owner review off and read changes to these files before merging.
+
+Give agents a token that can push branches but cannot merge to `main` or change repository settings.
+
+## Approving a change
+
+`check --since` asks for approval when a rule, a linked test, a snapshot or a proof file is weakened.
+
+| Who    | Command                                             | Effect                                               |
+| ------ | --------------------------------------------------- | ---------------------------------------------------- |
+| Agent  | `heldtrue request <rule> --since main --reason "…"` | Files a pending request. Approves nothing.           |
+| You    | `heldtrue review --since main`                      | Approve or reject each change. Needs a terminal.     |
+| Anyone | `heldtrue check --since main`                       | Pending changes warn, so work and commits can go on. |
+| CI     | `check --since … --require-approval`                | Pending changes to blocking rules fail.              |
+
+Commit `approvals.toml` with the change it approves. A record stops counting when that change is edited.
+
+## Problems that were already there
+
+Boundary problems that the merge base already has are counted, not listed, and do not fail the check. This lets you add a boundary rule to code that breaks it. Broken links and failing tests are always reported.
+
+## What this does not catch
+
+- Changes to test helpers, fixtures, setup files or test runner config.
+- An approval written into `approvals.toml` by hand. Code owner review of that file catches it.
+- A forbidden import that already existed and now brings in more names.
+- An agent that can drive a terminal as you can approve in `review`.
+
+Old problems that reach into git-ignored build output or submodules are reported as new.
