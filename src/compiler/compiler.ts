@@ -8,6 +8,7 @@ import { readComputations, readExported } from "./computations.ts";
 import type { Computation, Exported } from "./computations.ts";
 import { readFacts } from "./facts.ts";
 import type { ModuleFacts, Reference } from "./facts.ts";
+import { textsUnder } from "./syntax.ts";
 import { openProjects, resolveAll, resolveReference } from "./projects.ts";
 import type { Resolution } from "./projects.ts";
 
@@ -20,6 +21,7 @@ export interface Compiler {
   readonly resolve: (fromPath: string, reference: Reference) => Resolution;
   readonly findExported: (path: string, name: string) => Exported | undefined;
   readonly findComputations: (path: string, name: string) => readonly Computation[];
+  readonly findTexts: (path: string, keys: readonly string[]) => readonly string[];
   readonly openProgram: (files: readonly string[], links: readonly ModuleLink[]) => FindChanges;
   readonly close: () => void;
 }
@@ -48,6 +50,7 @@ export function openCompiler(root: string): Compiler {
       const text = readable(root, path, () => readFileSync(path, "utf8"));
       return text.includes(name) || MAY_HIDE_NAMES.test(text) ? readComputations(readSource(path), name) : [];
     },
+    findTexts: (path, keys) => textsUnder(readSource(path), keys),
     resolve: (fromPath, reference) => resolveReference(api, projectsFor(fromPath), dirname(fromPath), reference),
     openProgram: (files, links) => openProgram(api, root, files, links),
     close: () => {

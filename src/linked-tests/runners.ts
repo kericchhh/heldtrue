@@ -7,7 +7,7 @@ import { lists, readManifest, scriptOf } from "../shared/packages.ts";
 import type { Manifest } from "../shared/packages.ts";
 import { quote } from "../shared/quote.ts";
 import { remember } from "../shared/remember.ts";
-import { ancestorsOf, fileReader } from "../shared/repository.ts";
+import { ancestorsOf, fileReader, isFile } from "../shared/repository.ts";
 import type { Link } from "../rules/rules.ts";
 
 interface Runner {
@@ -31,6 +31,12 @@ interface Place {
   readonly file: string;
   readonly configured: readonly string[];
   readonly undecided: readonly string[];
+  readonly searched: readonly string[];
+}
+
+interface Configs {
+  readonly present: readonly string[];
+  readonly isConfig: (path: string) => boolean;
 }
 
 interface Package {
@@ -61,7 +67,7 @@ export async function findTargets<Linked extends { readonly link: Link }>(
   links: readonly Linked[],
   caller: Caller,
 ): Promise<readonly (Linked & { readonly target: Target | LinkProblem })[]> {
-  const readPackage = remember((directory: string) => readManifest(join(root, directory, "package.json")));
+  const readPackage = packageReader(root);
   const readVersion = remember((directory: string, name: string) => installedVersion(join(root, directory), name));
   const locate = placeFinder(root, readPackage);
   const allowsModules = (directory: string) =>
@@ -80,6 +86,31 @@ export async function findTargets<Linked extends { readonly link: Link }>(
   const found: (Linked & { readonly target: Target | LinkProblem })[] = [];
   for (const linked of links) found.push({ ...linked, target: await findTarget(linked.link.file) });
   return found;
+}
+
+export function openConfigs(root: string): (file: string) => Configs {
+  const locate = placeFinder(root, packageReader(root));
+  return (file) => {
+    const place = locate(file);
+    if ("message" in place) return { present: [], isConfig: () => false };
+    const { runner, searched } = place;
+    const isConfig = (path: string) =>
+      searched.includes(folderOf(path)) &&
+      (runner.config?.test(posix.basename(path)) === true ||
+        (runner === JEST && posix.basename(path) === "package.json"));
+    const files = searched.flatMap((directory) =>
+      readdirSync(join(root, directory)).map((name) => posix.join(directory, name)),
+    );
+    return { present: files.filter((path) => isConfig(path) && isFile(join(root, path))), isConfig };
+  };
+}
+
+function packageReader(root: string) {
+  return remember((directory: string) => readManifest(join(root, directory, "package.json")));
+}
+
+function folderOf(path: string): string {
+  return ancestorsOf(path)[0] ?? "";
 }
 
 async function chooseDirectory(
@@ -115,12 +146,15 @@ function placeFinder(root: string, readPackage: (directory: string) => readonly 
     const runner = chooseRunner(readFile(file) ?? "", packages);
     if ("message" in runner) return runner;
     const home = packages[0]?.directory ?? "";
-    const configured = directories.slice(directories.indexOf(home)).filter((directory) => hasConfig(runner, directory));
+    const above = directories.slice(directories.indexOf(home));
+    const configured = above.filter((directory) => hasConfig(runner, directory));
     const own = configured.findIndex(
       (directory) => runner === JEST || readNames(directory).some((entry) => entry.startsWith("vitest.config.")),
     );
     const shared = own === -1 ? configured : configured.slice(0, own);
-    return { runner, home, file, configured, undecided: configured.length > 1 ? shared : [] };
+    const end = own === -1 ? above.length : above.indexOf(configured[own] ?? "") + 1;
+    const searched = above.slice(0, end);
+    return { runner, home, file, configured, undecided: configured.length > 1 ? shared : [], searched };
   };
 }
 

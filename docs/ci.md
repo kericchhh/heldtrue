@@ -108,13 +108,38 @@ unchanged = ["tsconfig.json", ".github/workflows/**", "hooks"]
 - Changing the list needs approval. Adding a list to an existing rule does not.
 - Git-ignored files count only while git tracks them. `approvals.toml` is never protected.
 
+## Changed test helpers
+
+`check --since` warns when something a linked test depends on changed. The warning never fails the check and needs no approval:
+
+```text
+warn undo rules.toml:4 test "test/cart.test.js" depends on changed "test/helpers/items.js" (fix: check that it still tests the promise)
+```
+
+It covers:
+
+- Files the test imports, directly or through other helpers, when their path has a word like `test`, `spec`, `mock`, `stub` or `fixture` (or its plural): `test/helpers/items.js`, `src/test-utils.js`, `src/mockServer.js`, `src/__mocks__/clock.js`. Paths are relative to the folder of `rules.toml`. Other files count as product code, and their imports are not followed.
+- The Vitest or Jest config the test runs with, including `jest` settings in `package.json` and a `vite.config` next to a `vitest.config`.
+- Files that config names in `setupFiles`, `setupFilesAfterEnv`, `globalSetup` or `globalTeardown`, and the helpers they import.
+
+A file that already needs approval, or whose change was approved, is not repeated as a warning. A rule that had no linked test at the merge base gets no warning. If git or a file cannot be read, the check prints a note instead and goes on.
+
+It misses:
+
+- Files a test reads without importing them, such as a fixture opened with `readFileSync`, and mocks the runner finds by itself.
+- Files outside the folder of `rules.toml`.
+- Imports that only an alias in the runner config resolves. Aliases in `tsconfig.json` work.
+- Setup files whose path the config computes, inherits from a preset or another file, or that are relative to a changed `root` or `rootDir`.
+
+To block such changes, list the files in `unchanged`.
+
 ## Problems that were already there
 
 Boundary problems that the merge base already has are counted, not listed, and do not fail the check. This lets you add a boundary rule to code that breaks it. Broken links and failing tests are always reported.
 
 ## What this does not catch
 
-- Changes to test helpers, fixtures, setup files or test runner config, unless `unchanged` lists them.
+- Changes to test helpers, fixtures, setup files or test runner config only warn, unless `unchanged` lists them. See [Changed test helpers](#changed-test-helpers) for what the warning misses.
 - With a link to one named `node:test` test, subtests in other tests that are not started with `t.test(…)` on the test's own context.
 - For files in an `unchanged` list: a changed file mode, a moved submodule, or edits inside a folder that is listed through a symbolic link.
 - An approval written into `approvals.toml` by hand. Code owner review of that file catches it.
