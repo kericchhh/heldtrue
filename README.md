@@ -18,6 +18,13 @@ You state a promise in plain English and link the evidence for it: a boundary, a
 
 To stop weakened rules from reaching `main`, see [running heldtrue in CI](docs/ci.md). It needs branch protection.
 
+## Linked tests
+
+`check` runs each linked test file twice with the runner it uses:
+
+- **Vitest 5** or **Jest 30**, when the file imports `vitest` or the nearest `package.json` lists the runner.
+- **`node:test`**, when the file has an `import` of `node:test`. Nothing needs installing. A file that loads it with `require` is not recognised, and custom loader flags are only used if they are in `NODE_OPTIONS`. Nothing is checked while `NODE_OPTIONS` filters tests, for example with `--test-skip-pattern`.
+
 ## Development
 
 ```sh

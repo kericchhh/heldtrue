@@ -11,10 +11,10 @@ import { ancestorsOf, fileReader } from "../shared/repository.ts";
 import type { Link } from "../rules/rules.ts";
 
 interface Runner {
-  readonly name: "vitest" | "jest";
-  readonly version: string;
+  readonly name: "vitest" | "jest" | "node:test";
+  readonly version?: string;
   readonly command: string;
-  readonly config: RegExp;
+  readonly config?: RegExp;
   readonly custom: string;
 }
 
@@ -52,7 +52,8 @@ const JEST: Runner = {
   config: /^jest\.config\.(?:[cm]?[jt]s|json)$/u,
   custom: "runner and testRunner",
 };
-const VITEST_IMPORT = /^\s*(?:import|export)\b[^;"'`]*["']vitest["']/mu;
+const NODE: Runner = { name: "node:test", command: "node --test", custom: "runner" };
+const RUNNER_IMPORT = /^\s*(?:import|export)\b[^;"'`]*["'](vitest|node:test)["']/mu;
 const MODULES_OPTION = "--experimental-vm-modules";
 
 export async function findTargets<Linked extends { readonly link: Link }>(
@@ -103,7 +104,7 @@ function placeFinder(root: string, readPackage: (directory: string) => readonly 
   const readFile = fileReader(root);
   const readNames = remember((directory: string) => readdirSync(join(root, directory)));
   const hasConfig = ({ name, config }: Runner, directory: string) =>
-    readNames(directory).some((entry) => config.test(entry)) ||
+    readNames(directory).some((entry) => config?.test(entry) === true) ||
     (name === "jest" && readPackage(directory).some((manifest) => Object.hasOwn(manifest, "jest")));
   return (link: string): Place | LinkProblem => {
     const file = posix.normalize(link);
@@ -124,7 +125,9 @@ function placeFinder(root: string, readPackage: (directory: string) => readonly 
 }
 
 function chooseRunner(source: string, packages: readonly Package[]): Runner | LinkProblem {
-  const [runner, ...others] = VITEST_IMPORT.test(source) ? [VITEST] : listedRunners(packages);
+  const imported = RUNNER_IMPORT.exec(source)?.[1];
+  if (imported === NODE.name) return NODE;
+  const [runner, ...others] = imported === VITEST.name ? [VITEST] : listedRunners(packages);
   if (others.length > 0) {
     return { message: "has both vitest and jest", fix: 'import from "vitest" or list one runner' };
   }
@@ -140,6 +143,7 @@ function listedRunners(packages: readonly Package[]): readonly Runner[] {
 }
 
 function findVersionProblem({ name, version }: Runner, installed: string | undefined): LinkProblem | undefined {
+  if (version === undefined) return undefined;
   if (installed === undefined) {
     return { message: `needs ${name}, which is not installed`, fix: "install the project's dependencies" };
   }

@@ -29,6 +29,7 @@ interface Pattern {
 const FORMATS: readonly Format[] = [
   { header: "// Vitest Snapshot ", separator: " > ", hint: " > " },
   { header: "// Jest Snapshot ", separator: " ", hint: ": " },
+  { header: "exports[`", separator: " > ", hint: " > " },
 ];
 const COUNT = / \d+$/u;
 const HEADER_LINE = /^\/\/.*\n?/u;

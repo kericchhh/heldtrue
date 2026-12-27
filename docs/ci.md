@@ -112,6 +112,7 @@ Boundary problems that the merge base already has are counted, not listed, and d
 ## What this does not catch
 
 - Changes to test helpers, fixtures, setup files or test runner config, unless `unchanged` lists them.
+- With a link to one named `node:test` test, subtests in other tests that are not started with `t.test(…)` on the test's own context.
 - For files in an `unchanged` list: a changed file mode, a moved submodule, or edits inside a folder that is listed through a symbolic link.
 - An approval written into `approvals.toml` by hand. Code owner review of that file catches it.
 - A used approval that was removed from `main` and comes back, for example by reverting a revert.

@@ -20,7 +20,7 @@ type Failure = "failed" | "timed out";
 export type RunResult = readonly ModuleReport[] | Failure;
 
 interface Call {
-  readonly job: "vitest" | "jest";
+  readonly job: "vitest" | "jest" | "node:test";
   readonly directory: string;
   readonly files: readonly string[];
   readonly nodeOptions: readonly string[];
@@ -95,7 +95,12 @@ function startChild(job: Call["job"], cwd: string, nodeOptions: readonly string[
   const child = fork(CHILD, {
     cwd,
     detached: true,
-    env: { NODE_ENV: "test", ...process.env, ...(job === "jest" ? {} : VITEST_ENV) },
+    env: {
+      ...(job === "node:test" ? {} : { NODE_ENV: "test" }),
+      ...process.env,
+      ...(job === "vitest" ? VITEST_ENV : {}),
+      NODE_TEST_CONTEXT: undefined,
+    },
     execArgv: [...nodeOptions],
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
