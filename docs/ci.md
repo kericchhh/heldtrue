@@ -6,7 +6,7 @@ A check on your own machine can be skipped. To keep a weakened promise out of `m
 
 ## Workflow
 
-Save this as `.github/workflows/heldtrue.yml`. heldtrue is not published to npm yet, so the workflow builds it from a commit you choose. Put that commit's full hash in `HELDTRUE_COMMIT`.
+Save this as `.github/workflows/heldtrue.yml`. heldtrue is not published to npm yet, so the workflow builds it from a commit you choose. To use a newer one, put its full hash in `HELDTRUE_COMMIT`.
 
 ```yaml
 name: heldtrue
@@ -40,20 +40,23 @@ jobs:
           package-manager-cache: false
       - run: |
           git clone https://github.com/kericchhh/heldtrue "$RUNNER_TEMP/heldtrue"
+          git -C "$RUNNER_TEMP/heldtrue" fetch origin "$HELDTRUE_COMMIT"
           git -C "$RUNNER_TEMP/heldtrue" checkout --detach "$HELDTRUE_COMMIT"
           npm --prefix "$RUNNER_TEMP/heldtrue" ci --ignore-scripts
           npm --prefix "$RUNNER_TEMP/heldtrue" run build
         env:
-          HELDTRUE_COMMIT: put-a-full-commit-hash-here
+          HELDTRUE_COMMIT: 2cf1c3deaa005d12dd96aa1aa1783cebd30e9ed5
       - run: npm ci
+      - run: npm run build --if-present
       - run: node "$RUNNER_TEMP/heldtrue/dist/cli.js" check --since "$SINCE" --require-approval
         env:
-          SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.before }}
+          SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.created && github.sha || github.event.before }}
 ```
 
 - `fetch-depth: 0` is needed. A shallow checkout has no merge base, and `check` exits 2.
-- `npm ci` installs your project's dependencies, which linked tests and boundary rules need.
-- A pull request is compared with its target branch, and a push to `main` with the commit before it.
+- `npm ci` installs your project's dependencies, which linked tests and boundary rules need. The build step is for linked tests that run built files.
+- A pull request is compared with its target branch, and a push to `main` with the commit before it. The push that creates `main` has no commit before it, so it is compared with itself.
+- After a force push to `main`, the commit before it may be missing from the checkout, and `check` exits 2. Branch protection blocks force pushes.
 - If `rules.toml` is in a subfolder, run the last step from that folder.
 
 ## Protect the branch

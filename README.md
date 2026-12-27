@@ -33,7 +33,7 @@ npm test
 npm run verify
 ```
 
-`npm run verify` runs every CI check except the guard, and needs Docker for the security scans.
+`npm run verify` runs every CI check except the `heldtrue` workflow, and needs Docker for the security scans.
 
 ## License
 
