@@ -13,7 +13,7 @@ export interface Tree {
   readonly files: readonly TreeFile[];
   readonly read: (file: TreeFile) => Buffer;
   readonly readAll: (files: readonly TreeFile[]) => ReadonlyMap<string, Buffer>;
-  readonly follow: (path: string) => string | undefined;
+  readonly follow: (path: string) => Buffer | undefined;
 }
 
 const TREE_ENTRY = /^(\d+) \w+ (\w+)\t(.+)$/su;
@@ -32,7 +32,7 @@ export function openTree(root: string, commit: string): Tree {
   const byPath = new Map(files.map((file) => [file.path, file]));
   const read = ({ object }: TreeFile) => git(root, ["cat-file", "blob", object]);
 
-  const follow = (path: string): string | undefined => {
+  const follow = (path: string): Buffer | undefined => {
     let target = posix.normalize(path);
     for (let links = 0; links <= MAX_LINKS; links++) {
       const link = [target, ...ancestorsOf(target)]
@@ -40,7 +40,7 @@ export function openTree(root: string, commit: string): Tree {
         .find((file) => file?.isLink === true);
       if (link === undefined) {
         const file = byPath.get(target);
-        return file?.isRegular === true ? read(file).toString() : undefined;
+        return file?.isRegular === true ? read(file) : undefined;
       }
       const destination = read(link).toString();
       if (posix.isAbsolute(destination)) return undefined;

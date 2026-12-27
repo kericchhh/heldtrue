@@ -78,7 +78,7 @@ Give agents a token that can push branches but cannot merge to `main` or change 
 
 ## Approving a change
 
-`check --since` asks for approval when a rule, a linked test, a snapshot or a proof file is weakened.
+`check --since` asks for approval when a rule, a linked test, a snapshot or a proof file is weakened, or when a protected file changes.
 
 | Who    | Command                                             | Effect                                               |
 | ------ | --------------------------------------------------- | ---------------------------------------------------- |
@@ -89,16 +89,35 @@ Give agents a token that can push branches but cannot merge to `main` or change 
 
 Commit `approvals.toml` with the change it approves. A record stops counting when that change is edited, and once it is on `main`. Making the same change again later needs a new approval.
 
+## Protecting files
+
+A linked test means little if the config around it can change. List the files that need your approval:
+
+```toml
+[checks-stay-strict]
+promise = "The checks cannot be loosened without approval"
+level = "block"
+unchanged = ["tsconfig.json", ".github/workflows/**", "hooks"]
+```
+
+- Paths are relative to the folder of `rules.toml`. Each entry is a file, a folder or a glob. A folder, or a glob that matches one, covers everything inside it.
+- `check --since` asks for approval of each file that is edited, added or deleted. Line endings do not count. Plain `check` only reports entries that match no files, and needs a git repository to do so.
+- Changing the list needs approval. Adding a list to an existing rule does not.
+- Git-ignored files count only while git tracks them. `approvals.toml` is never protected.
+
 ## Problems that were already there
 
 Boundary problems that the merge base already has are counted, not listed, and do not fail the check. This lets you add a boundary rule to code that breaks it. Broken links and failing tests are always reported.
 
 ## What this does not catch
 
-- Changes to test helpers, fixtures, setup files or test runner config.
+- Changes to test helpers, fixtures, setup files or test runner config, unless `unchanged` lists them.
+- For files in an `unchanged` list: a changed file mode, a moved submodule, or edits inside a folder that is listed through a symbolic link.
 - An approval written into `approvals.toml` by hand. Code owner review of that file catches it.
 - A used approval that was removed from `main` and comes back, for example by reverting a revert.
 - A forbidden import that already existed and now brings in more names.
 - An agent that can drive a terminal as you can approve in `review`.
+
+Files in Git LFS should not be listed in `unchanged`: they are always reported as changed.
 
 Old problems that reach into git-ignored build output or submodules are reported as new.

@@ -44,7 +44,7 @@ export function openBase(root: string, ref: string): Base {
 
 export function readBaseRules({ top, prefix, tree }: Base): BaseRules {
   const files = tree.files.filter(({ path }) => posix.basename(path) === RULES_FILE);
-  const readFile = (path: string) => tree.follow(`${prefix}${path}`);
+  const readFile = (path: string) => tree.follow(`${prefix}${path}`)?.toString();
   const own = files.find((candidate) => candidate.path === `${prefix}${RULES_FILE}`);
   const gone = files.filter(({ path }) => !isFile(join(top, path))).flatMap((file) => readLost(tree, file));
   const locate = ({ path, ...source }: LostFile) => ({ ...source, file: posix.relative(prefix, path) });

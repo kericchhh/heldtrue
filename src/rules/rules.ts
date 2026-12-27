@@ -9,7 +9,7 @@ import type { TomlField } from "./toml.ts";
 export type Level = "warn" | "block";
 
 export const LINK_KINDS = ["test", "prove"] as const;
-export const EVIDENCE_KINDS = [...LINK_KINDS, "boundary"] as const;
+export const EVIDENCE_KINDS = [...LINK_KINDS, "boundary", "unchanged"] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
@@ -34,6 +34,11 @@ export interface LinkBoundary {
 
 export type Boundary = ImportBoundary | LinkBoundary;
 
+export interface FileList {
+  readonly patterns: readonly string[];
+  readonly line: number;
+}
+
 export interface Rule {
   readonly id: string;
   readonly line: number;
@@ -42,6 +47,7 @@ export interface Rule {
   readonly test?: Link;
   readonly prove?: Link;
   readonly boundary?: Boundary;
+  readonly unchanged?: FileList;
 }
 
 export interface RulesSource {
@@ -62,6 +68,7 @@ const RULE_READERS: FieldReaders<RuleFields> = {
   test: (field) => mapValue(readLink(field), (test) => ({ test })),
   prove: (field) => mapValue(readLink(field), (prove) => ({ prove })),
   boundary: (field) => mapValue(readBoundary(field), (boundary) => ({ boundary })),
+  unchanged: (field) => mapValue(readFileList(field), (unchanged) => ({ unchanged })),
 };
 const BOUNDARY_READERS: FieldReaders<BoundaryFields> = {
   from: (field) => mapValue(readText(field), (from) => ({ from })),
@@ -100,7 +107,7 @@ function completeRule(id: string, line: number, draft: Partial<RuleFields>): Res
   const { promise, level = DEFAULT_LEVEL, ...evidence } = draft;
   if (promise === undefined) return fail(line, `rule ${quote(id)} is missing "promise"`);
   if (Object.keys(evidence).length === 0) {
-    return fail(line, `rule ${quote(id)} has no evidence: add "test", "prove" or "boundary"`);
+    return fail(line, `rule ${quote(id)} has no evidence: add "test", "prove", "boundary" or "unchanged"`);
   }
   return succeed({ id, line, promise, level, ...evidence });
 }
@@ -153,6 +160,15 @@ function readTextList({ key, line, value }: TomlField): Result<readonly string[]
   return isTextList(value) ? succeed(value) : fail(line, `"${key}" must be a non-empty array of non-empty strings`);
 }
 
+function readFileList({ key, line, value }: TomlField): Result<FileList> {
+  return isTextList(value) && value.every(isFilePattern)
+    ? succeed({ patterns: value, line })
+    : fail(
+        line,
+        `"${key}" must be a non-empty array of files, folders or globs, relative and without ".", ".." or a trailing slash`,
+      );
+}
+
 function readLevel({ line, value }: TomlField): Result<Level> {
   return value === "warn" || value === "block" ? succeed(value) : fail(line, '"level" must be "warn" or "block"');
 }
@@ -187,6 +203,10 @@ function isTrimmedText(value: unknown): value is string {
 
 function isRepositoryPath(value: unknown): value is string {
   return isTrimmedText(value) && win32.parse(value).root === "" && !DOT_SEGMENT_OR_TRAILING_SLASH.test(value);
+}
+
+function isFilePattern(value: string): boolean {
+  return isRepositoryPath(value) && !/\p{Cc}/u.test(value);
 }
 
 function isTextList(value: unknown): value is readonly string[] {

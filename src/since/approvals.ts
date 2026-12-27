@@ -29,7 +29,7 @@ interface Approval extends Pick<Change, "rule" | "file" | "change" | "content"> 
   readonly since: string;
 }
 
-const APPROVALS_FILE = "approvals.toml";
+export const APPROVALS_FILE = "approvals.toml";
 const TABLE = "approval";
 
 export function trackChanges(root: string, tree: Tree, changes: readonly Change[]): readonly TrackedChange[] {
@@ -93,7 +93,7 @@ function readApprovals(root: string): readonly Approval[] {
 
 function readUsedIds(tree: Tree): ReadonlySet<string> {
   const files = tree.files.filter(({ path }) => posix.basename(path) === APPROVALS_FILE);
-  const sources = files.map(({ path }) => tree.follow(path) ?? "");
+  const sources = files.map(({ path }) => tree.follow(path)?.toString() ?? "");
   return new Set(sources.flatMap(parseUsedIds));
 }
 

@@ -22,6 +22,7 @@ interface Linked {
 export const defaultProducers: Producers = {
   test: async (context) => (await import("../linked-tests/evidence.ts")).createTestProducer()(context),
   boundary: async (context) => (await import("../boundary/boundary.ts")).checkBoundaries(context),
+  unchanged: async (context) => (await import("../unchanged/evidence.ts")).checkUnchanged(context),
 };
 
 export async function checkRepository(root: string, producers: Producers, since?: Since): Promise<CommandOutcome> {
