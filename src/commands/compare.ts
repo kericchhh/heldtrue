@@ -22,7 +22,7 @@ export async function withChanges(root: string, ref: string, use: UseChanges): P
     const base = openBase(root, ref);
     const changes = findChanges(root, base, source.value);
     step = "";
-    return await use(trackChanges(root, changes), source.value, base);
+    return await use(trackChanges(root, base.tree, changes), source.value, base);
   } catch (cause) {
     return error(step + (describeCause(cause) ?? "unexpected error"));
   }

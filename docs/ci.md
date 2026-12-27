@@ -87,7 +87,7 @@ Give agents a token that can push branches but cannot merge to `main` or change 
 | Anyone | `heldtrue check --since main`                       | Pending changes warn, so work and commits can go on. |
 | CI     | `check --since … --require-approval`                | Pending changes to blocking rules fail.              |
 
-Commit `approvals.toml` with the change it approves. A record stops counting when that change is edited.
+Commit `approvals.toml` with the change it approves. A record stops counting when that change is edited, and once it is on `main`. Making the same change again later needs a new approval.
 
 ## Problems that were already there
 
@@ -97,6 +97,7 @@ Boundary problems that the merge base already has are counted, not listed, and d
 
 - Changes to test helpers, fixtures, setup files or test runner config.
 - An approval written into `approvals.toml` by hand. Code owner review of that file catches it.
+- A used approval that was removed from `main` and comes back, for example by reverting a revert.
 - A forbidden import that already existed and now brings in more names.
 - An agent that can drive a terminal as you can approve in `review`.
 
