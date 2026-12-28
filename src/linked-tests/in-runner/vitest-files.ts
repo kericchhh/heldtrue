@@ -2,9 +2,10 @@ import { createRequire } from "node:module";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type * as VitestNode from "vitest/node";
-import type { ModuleReport, TestReport } from "../call.ts";
+import type { ModuleReport, Names, TestReport } from "../call.ts";
 import { compareText } from "../../shared/compare-text.ts";
 import { hasKeys } from "../../shared/record.ts";
+import { toPattern } from "../names.ts";
 
 const SNAPSHOTS = fileURLToPath(import.meta.resolve("./snapshots.ts")).replace(/\.ts$/u, extname(import.meta.filename));
 const OBSOLETE = "Obsolete snapshots found when no snapshot update is expected.";
@@ -24,7 +25,7 @@ const OPTIONS: VitestNode.CliOptions = {
   onUnhandledError: () => true,
 };
 
-export async function runFiles(files: readonly string[]): Promise<readonly ModuleReport[]> {
+export async function runFiles(files: readonly string[], names: Names): Promise<readonly ModuleReport[]> {
   const linked = new Map(files.map((file) => [resolve(file), file]));
   const entry = createRequire(join(process.cwd(), "package.json")).resolve("vitest/node");
   const api: unknown = await import(pathToFileURL(entry).href);
@@ -43,6 +44,7 @@ export async function runFiles(files: readonly string[]): Promise<readonly Modul
   });
   const runnable = selected.filter((specification) => !isCustom(specification));
   if (runnable.length === 0) return custom;
+  skipUnnamed(runnable, linked, names);
   const { testModules, unhandledErrors } = await vitest.runTestSpecifications(runnable);
   if (unhandledErrors.length > 0) throw new Error("stray error");
   if (testModules.some((testModule) => !testModule.ok())) process.exitCode = 0;
@@ -52,6 +54,18 @@ export async function runFiles(files: readonly string[]): Promise<readonly Modul
     .toSorted((a, b) => compareText(a.project.name, b.project.name))
     .map((testModule) => reportModule(testModule, linked.get(testModule.moduleId) ?? ""));
   return [...custom, ...reports];
+}
+
+function skipUnnamed(
+  specifications: readonly VitestNode.TestSpecification[],
+  linked: ReadonlyMap<string, string>,
+  names: Names,
+): void {
+  for (const specification of specifications) {
+    const { project, moduleId } = specification;
+    const named = names[linked.get(moduleId) ?? ""];
+    if (named !== undefined) specification.testNamePattern = project.config.testNamePattern ?? toPattern(named);
+  }
 }
 
 function isVitestNode(api: unknown): api is typeof VitestNode {

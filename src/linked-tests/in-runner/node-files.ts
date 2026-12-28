@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import { finished } from "node:stream/promises";
 import { run } from "node:test";
-import type { ModuleReport, TestReport } from "../call.ts";
+import type { ModuleReport, Names, TestReport } from "../call.ts";
+import { toPattern } from "../names.ts";
 
 interface Result {
   readonly name: string;
@@ -15,14 +16,14 @@ interface Result {
 const LATE_ERROR = "generated asynchronous activity after the test ended";
 const FILTER = /--test[-_](?:only|name|skip)/u;
 
-export async function runFiles(files: readonly string[]): Promise<readonly ModuleReport[]> {
+export async function runFiles(files: readonly string[], names: Names): Promise<readonly ModuleReport[]> {
   if (FILTER.test(process.env.NODE_OPTIONS ?? "")) throw new Error("NODE_OPTIONS filters tests");
   const reports: ModuleReport[] = [];
-  for (const file of files) reports.push(await runFile(file));
+  for (const file of files) reports.push(await runFile(file, names[file]));
   return reports;
 }
 
-async function runFile(file: string): Promise<ModuleReport> {
+async function runFile(file: string, names: readonly string[] | undefined): Promise<ModuleReport> {
   const path = resolve(file);
   const levels: TestReport[][] = [];
   const seen = { fileError: false, lateError: false, summary: false };
@@ -37,7 +38,7 @@ async function runFile(file: string): Promise<ModuleReport> {
     levels[nesting + 1] = [];
     (levels[nesting] ??= []).push(...report(result, children));
   };
-  const stream = run({ files: [path] })
+  const stream = run({ files: [path], ...(names && { testNamePatterns: toPattern(names) }) })
     .on("test:pass", record)
     .on("test:fail", record)
     .on("test:diagnostic", ({ message }) => {

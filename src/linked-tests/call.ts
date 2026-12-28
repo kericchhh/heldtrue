@@ -16,6 +16,7 @@ export interface ModuleReport {
   readonly tests: readonly TestReport[];
 }
 
+export type Names = Readonly<Record<string, readonly string[]>>;
 type Failure = "failed" | "timed out";
 export type RunResult = readonly ModuleReport[] | Failure;
 
@@ -23,6 +24,7 @@ interface Call {
   readonly job: "vitest" | "jest" | "node:test";
   readonly directory: string;
   readonly files: readonly string[];
+  readonly names: Names;
   readonly nodeOptions: readonly string[];
 }
 
@@ -57,11 +59,11 @@ export function createCaller(root: string, { timeoutMs, configTimeoutMs }: Limit
     child?.stop();
     return undefined;
   };
-  const run = async ({ job, directory, files, nodeOptions }: Call, ready?: Child): Promise<RunResult> => {
+  const run = async ({ job, directory, files, names, nodeOptions }: Call, ready?: Child): Promise<RunResult> => {
     const cwd = join(root, directory);
     const child = ready ?? startChild(job, cwd, nodeOptions);
     try {
-      const reply = await child.ask({ job, directory: cwd, files }, timeoutMs);
+      const reply = await child.ask({ job, directory: cwd, files, names }, timeoutMs);
       return typeof reply === "boolean" ? "failed" : reply;
     } finally {
       child.stop();
@@ -74,7 +76,7 @@ export function createCaller(root: string, { timeoutMs, configTimeoutMs }: Limit
       if (slow !== undefined) return { slow };
       const cwd = join(root, directory);
       warm = takeWarm() ?? startChild("vitest", cwd, []);
-      const reply = await warm.ask({ job: "settings", directory: cwd, files: [] }, configTimeoutMs);
+      const reply = await warm.ask({ job: "settings", directory: cwd, files: [], names: {} }, configTimeoutMs);
       if (typeof reply === "string") takeWarm()?.stop();
       if (reply === "timed out") {
         slow = directory;

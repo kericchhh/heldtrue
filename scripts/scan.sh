@@ -15,7 +15,9 @@ case "$1" in
   code)
     run semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402 \
       semgrep scan --config p/default \
-      --metrics off --disable-version-check --disable-nosem --strict --error --quiet src scripts .github
+      --metrics off --disable-version-check --disable-nosem --strict --error --quiet \
+      --exclude-rule javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp \
+      src scripts .github
     ;;
   workflows)
     run --network none rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667

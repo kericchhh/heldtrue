@@ -64,7 +64,7 @@ export interface Runners {
 }
 
 type FileCall = readonly [
-  globalConfig: unknown,
+  globalConfig: { readonly testNamePattern?: string | undefined },
   config: Runners,
   environment: Environment,
   runtime: unknown,
@@ -83,14 +83,20 @@ export interface CircusRun {
   readonly hasStrayError: boolean;
 }
 
-export function recordCircus(circus: CircusModule, defaults: Runners): readonly CircusRun[] {
+export function recordCircus(
+  circus: CircusModule,
+  defaults: Runners,
+  patterns: ReadonlyMap<string, string>,
+): readonly CircusRun[] {
   const runs: CircusRun[] = [];
   const { default: runFile } = circus;
   circus.default = async (...call) => {
-    const [, config, environment, , file] = call;
+    const [globalConfig, ...rest] = call;
+    const [config, environment, , file] = rest;
+    const { testNamePattern = patterns.get(file) } = globalConfig;
     const read = listen(environment);
     try {
-      const result = await runFile(...call);
+      const result = await runFile({ ...globalConfig, testNamePattern }, ...rest);
       if (usesDefaults(config, defaults)) runs.push({ file, result, ...read() });
       return result;
     } finally {

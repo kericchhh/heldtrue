@@ -7,8 +7,9 @@ import {
 import type { Statement } from "typescript/ast";
 import type { Parser } from "../compiler/parser.ts";
 import { isNamed } from "../compiler/syntax.ts";
+import type { NamedTest } from "../linked-tests/test-calls.ts";
 import { joinKept } from "./kept-text.ts";
-import type { NamedTest, Selection } from "./named-tests.ts";
+import type { Selection } from "./named-tests.ts";
 
 export interface Versions<Value> {
   readonly before: Value;
