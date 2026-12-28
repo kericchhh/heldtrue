@@ -1,0 +1,9 @@
+[[approval]]
+id = "4a0546eb-ec73-40a5-9bb1-a3b3161ed6dc"
+rule = "checks-stay-strict"
+file = "rules.toml"
+change = "file \"scripts/scan.sh\" changed"
+reason = "Excludes the semgrep non-literal-regexp rule: KER-95 builds the test name filter as a RegExp from names in rules.toml, escaped first. The exclusion applies to the whole repository."
+state = "approved"
+since = "origin/main"
+content = "3b8028423b90b2d97febca80e8f82e9973f280ef4d36cbc776da701485fdaa58"

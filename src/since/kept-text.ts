@@ -1,6 +1,5 @@
-import type { Node, NodeArray, SourceFile, Statement } from "typescript/ast";
-
-export type Statements = NodeArray<Statement>;
+import type { Node, SourceFile } from "typescript/ast";
+import type { Statements } from "../linked-tests/test-calls.ts";
 
 export function joinKept(source: SourceFile, lists: readonly Statements[], cut: ReadonlySet<Node>): string {
   const [first] = source.statements;

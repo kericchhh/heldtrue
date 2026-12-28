@@ -134,8 +134,10 @@ test("other", () => { spawnSync(process.execPath, ["calm.test.js"], { stdio: "in
     calm: 'test("fine", () => {});\n',
   };
   const names = Object.keys(files);
+  const whole = new Set(["masked", "vanished", "nested"]);
+  const link = (name: string) => `${name}.test.js${whole.has(name) ? "" : "#fine"}`;
   const root = makeRepository({
-    "rules.toml": names.map((name) => evidence(name, "block", `${name}.test.js#fine`)).join(""),
+    "rules.toml": names.map((name) => evidence(name, "block", link(name))).join(""),
     ...Object.fromEntries(
       Object.entries(files).map(([name, content]) => [
         `${name}.test.js`,

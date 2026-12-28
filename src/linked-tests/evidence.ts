@@ -3,14 +3,14 @@ import { createCaller } from "./call.ts";
 import type { Caller, Limits, RunResult, TestReport } from "./call.ts";
 import { findTargets } from "./runners.ts";
 import type { Target } from "./runners.ts";
-import { isNamed, PATH_SEPARATOR } from "./names.ts";
+import { groupNames, isNamed, PATH_SEPARATOR } from "./names.ts";
 import type { LinkProblem } from "../rules/link-targets.ts";
 import { quote, quoteForShell } from "../shared/quote.ts";
 import type { Problem } from "../shared/problem.ts";
 import { RULES_FILE } from "../rules/root.ts";
 import type { Link, Rule } from "../rules/rules.ts";
 
-interface LinkedTest {
+export interface LinkedTest {
   readonly rule: Rule;
   readonly link: Link;
   readonly target: Target;
@@ -70,6 +70,8 @@ async function findProblems(root: string, rules: readonly Rule[], caller: Caller
       job: call.runner.name,
       directory: call.directory,
       files: unique(tests.map(({ target }) => target.file)),
+      names:
+        call.runner.name === "node:test" ? (await import("./filter.ts")).findNames(root, tests) : groupNames(tests),
       nodeOptions: call.nodeOptions,
     });
     for (const { rule, link, target } of tests) {

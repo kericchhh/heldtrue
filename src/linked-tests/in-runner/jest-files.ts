@@ -5,9 +5,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type * as Jest from "jest";
 import { recordCircus, usesDefaults } from "./jest-circus.ts";
 import type { CircusModule, CircusRun, Runners } from "./jest-circus.ts";
-import type { ModuleReport } from "../call.ts";
+import type { ModuleReport, Names } from "../call.ts";
 import { compareText } from "../../shared/compare-text.ts";
 import { hasKeys } from "../../shared/record.ts";
+import { toPattern } from "../names.ts";
 
 type RunCli = typeof Jest.runCLI;
 type Results = Awaited<ReturnType<RunCli>>["results"];
@@ -51,7 +52,7 @@ const OPTIONS = {
   cache: false,
 };
 
-export async function runFiles(files: readonly string[]): Promise<readonly ModuleReport[]> {
+export async function runFiles(files: readonly string[], names: Names): Promise<readonly ModuleReport[]> {
   const cwd = process.cwd();
   const fromCore = requireBeside(createRequire(join(cwd, "package.json")), "jest");
   const core: unknown = requireBeside(fromCore, "@jest/core")("@jest/core");
@@ -68,7 +69,8 @@ export async function runFiles(files: readonly string[]): Promise<readonly Modul
     throw new Error("jest has an unknown shape");
   }
   Object.assign(sequencer.default.prototype, { sort: sortTests, cacheResults: () => undefined });
-  const runs = recordCircus(circus, defaults);
+  const patterns = new Map(Object.entries(names).map(([file, named]) => [resolve(file), toPattern(named).source]));
+  const runs = recordCircus(circus, defaults, patterns);
   const argv = { ...OPTIONS, _: [...files], $0: "jest", testSequencer, cacheDirectory: config.defaults.cacheDirectory };
   const { results } = await core.runCLI(argv, [cwd]);
   if (runs.some(({ hasStrayError }) => hasStrayError)) throw new Error("stray error");
