@@ -1,0 +1,44 @@
+[weakened-rule-needs-approval]
+promise = "Removing a blocking rule or its evidence, or rewording its promise, fails check without an approval"
+level = "block"
+test = "test/since.test.ts#removing a rule, its evidence or its wording fails for block and warns for warn"
+
+[request-approves-nothing]
+promise = "Filing a request never approves the change it describes"
+level = "block"
+test = "test/since.request.test.ts#a requested change stays pending, passes locally and fails where approval is required"
+
+[protected-file-needs-approval]
+promise = "Changing a file listed in unchanged needs approval"
+level = "block"
+test = "test/since.unchanged.test.ts#editing, adding or deleting a listed file needs approval at the rule's level and other files never do"
+
+[broken-link-never-passes]
+promise = "A rule whose linked test file is missing never passes"
+level = "block"
+test = "test/pipeline.test.ts#a broken link exits 2 and a blocker exits 1 whatever else is not checked"
+
+[forbidden-import-is-caught]
+promise = "A forbidden import is caught in every import form that names its target"
+level = "block"
+test = "test/boundary.test.ts#a server route is caught by every import form at the line where the import starts"
+
+[rules-stay-independent]
+promise = "Reading rules does not import commands, evidence or git"
+level = "block"
+boundary = { from = "src/rules", cannot-import = ["src/commands", "src/since", "src/boundary", "src/compiler", "src/linked-tests", "src/unchanged", "src/evidence.ts"] }
+
+[commands-stay-on-top]
+promise = "Modules below the commands never import them (code run inside test runners is not checked)"
+level = "block"
+boundary = { from = "src/{boundary,compiler,evidence.ts,linked-tests/*.ts,rules,shared,since,unchanged}", cannot-import = ["src/commands"] }
+
+[checks-stay-strict]
+promise = "Check settings, scripts, workflows and test helpers change only with approval"
+level = "block"
+unchanged = ["**/.*", "{knip,tsconfig,zizmor}*", "scripts", "test/*.helpers.ts"]
+
+[manifest-needs-approval]
+promise = "package.json and the lockfile change only with approval"
+level = "block"
+unchanged = ["package.json", "package-lock.json"]

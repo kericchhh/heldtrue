@@ -1,0 +1,42 @@
+name: heldtrue
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: heldtrue-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  heldtrue:
+    name: heldtrue
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: |
+          git clone https://github.com/kericchhh/heldtrue "$RUNNER_TEMP/heldtrue"
+          git -C "$RUNNER_TEMP/heldtrue" fetch origin "$HELDTRUE_COMMIT"
+          git -C "$RUNNER_TEMP/heldtrue" checkout --detach "$HELDTRUE_COMMIT"
+          npm --prefix "$RUNNER_TEMP/heldtrue" ci --ignore-scripts
+          npm --prefix "$RUNNER_TEMP/heldtrue" run build
+        env:
+          HELDTRUE_COMMIT: 2cf1c3deaa005d12dd96aa1aa1783cebd30e9ed5
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: node "$RUNNER_TEMP/heldtrue/dist/cli.js" check --since "$SINCE" --require-approval
+        env:
+          SINCE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || github.event.created && github.sha || github.event.before }}

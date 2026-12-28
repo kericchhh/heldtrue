@@ -7,6 +7,7 @@ import {
   isNumericLiteral,
   isParenthesizedExpression,
   isPropertyAccessExpression,
+  isPropertyAssignment,
   isSatisfiesExpression,
   isStringLiteralLikeNode,
   isTypeAssertion,
@@ -35,6 +36,14 @@ export function isNamed(node: Node, name: string): boolean {
 
 export function nameText(node: Node | undefined): string | undefined {
   return node && (isIdentifier(node) || isStringLiteralLikeNode(node)) ? node.text : undefined;
+}
+
+export function textsUnder(root: Node, keys: readonly string[]): readonly string[] {
+  return descendants(root)
+    .filter((node) => isPropertyAssignment(node))
+    .filter(({ name }) => keys.includes(nameText(name) ?? ""))
+    .flatMap(({ initializer }) => descendants(initializer))
+    .flatMap((node) => (isStringLiteralLikeNode(node) ? [node.text] : []));
 }
 
 export function accessedName(node: AccessExpression): string | undefined {

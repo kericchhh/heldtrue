@@ -46,6 +46,9 @@ test("rules report the first invalid field at its source line", () => {
     ['[r]\nboundary.owner="a.ts"', 2, /"owner" must be a link like "path\/to\/file#name"/u],
     ['[r]\nboundary.owner="../a.ts#b"', 2, /"owner" must be a link/u],
     ['[r]\nboundary.ownr="a#b"', 2, /"ownr", did you mean "owner"/u],
+    ['[r]\nunchanged="a"', 2, /"unchanged" must be a non-empty array/u],
+    ["[r]\nunchanged=[]", 2, /"unchanged" must be a non-empty array/u],
+    ['[r]\nunchangd=["a"]', 2, /"unchangd", did you mean "unchanged"/u],
     ["[r]\ntest=1", 2, /"test" must be a link/u],
     [
       String.raw`[r]
@@ -115,6 +118,9 @@ tset=1`,
     "a/",
   ]) {
     cases.push([`[r]\ntest=${JSON.stringify(link)}`, 2, /"test" must be a link/u]);
+  }
+  for (const path of ["../a.json", "a/../../b/**", "/etc/*", "C:/a", "./a", "a/", " a", "a\0"]) {
+    cases.push([`[r]\nunchanged=${JSON.stringify(["ok.json", path])}`, 2, /"unchanged" must be/u]);
   }
   for (const source of ["!\0?\n[", "\uD800", "\uDFFF", "a=\0\uD800x\uDFFF"]) {
     const result = parseRules(source);

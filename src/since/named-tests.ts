@@ -1,5 +1,6 @@
 import {
   isArrowFunction,
+  isAwaitExpression,
   isBlock,
   isCallExpression,
   isExpressionStatement,
@@ -11,7 +12,7 @@ import {
   isStringLiteralLikeNode,
   isTaggedTemplateExpression,
 } from "typescript/ast";
-import type { CallExpression, Node, SourceFile } from "typescript/ast";
+import type { ArrowFunction, CallExpression, FunctionExpression, Node, SourceFile } from "typescript/ast";
 import { isNamed } from "../linked-tests/names.ts";
 import { joinKept } from "./kept-text.ts";
 import type { Statements } from "./kept-text.ts";
@@ -63,7 +64,7 @@ export function selectTests(source: SourceFile, fragment: string): Selection | u
   const lists: Statements[] = [];
   const linked: TestCall[] = [];
   const others: TestCall[] = [];
-  const pending = [readScope(source, [])];
+  const pending = [readScope(source, [], [])];
   for (const scope of pending) {
     lists.push(...scope.lists);
     for (const call of scope.calls) {
@@ -88,11 +89,11 @@ function flatten(call: TestCall): readonly NamedTest[] {
   return call.isGroup ? call.scope.calls.flatMap(flatten) : [call];
 }
 
-function readScope(root: Node, path: TestPath): Scope {
+function readScope(root: Node, path: TestPath, contexts: readonly string[]): Scope {
   const lists: Statements[] = [];
   const calls: TestCall[] = [];
   const visit = (node: Node, at: TestPath) => {
-    const call = isCallExpression(node) ? readCall(node, at) : undefined;
+    const call = isCallExpression(node) ? readCall(node, at, contexts) : undefined;
     if (call !== undefined) {
       calls.push(call);
       return;
@@ -107,14 +108,16 @@ function readScope(root: Node, path: TestPath): Scope {
   return { lists, calls };
 }
 
-function readCall(node: CallExpression, at: TestPath): TestCall | undefined {
-  const [name, ...modifiers] = readNames(node.expression);
+function readCall(node: CallExpression, at: TestPath, contexts: readonly string[]): TestCall | undefined {
+  const names = readNames(node.expression);
+  const isSubtest = names[1] === "test" && contexts.some((context) => context === names[0]);
+  const [name, ...modifiers] = isSubtest ? names.slice(1) : names;
   const isGroup = GROUPS.has(name ?? "");
   if (name === undefined || (!isGroup && !TESTS.has(name))) return undefined;
   const path = [...at, readTitle(node, modifiers)];
-  const { parent } = node;
+  const parent = isAwaitExpression(node.parent) ? node.parent.parent : node.parent;
   const statement = isExpressionStatement(parent) ? parent : undefined;
-  return { path, isGroup, statement, scope: isGroup ? readGroup(node, path) : EMPTY };
+  return { path, isGroup, statement, scope: readCallback(node, path, isGroup, contexts) };
 }
 
 function readNames(callee: Node): readonly (string | undefined)[] {
@@ -132,10 +135,21 @@ function readTitle({ arguments: [title] }: CallExpression, modifiers: readonly (
   return isParametrized && PLACEHOLDER.test(title.text) ? undefined : title.text;
 }
 
-function readGroup({ arguments: [, ...rest] }: CallExpression, path: TestPath): Scope {
+function readCallback(
+  { arguments: [, ...rest] }: CallExpression,
+  path: TestPath,
+  isGroup: boolean,
+  contexts: readonly string[],
+): Scope {
   const callback = rest.find((argument) => isArrowFunction(argument) || isFunctionExpression(argument));
-  if (callback !== undefined) return readScope(callback.body, path);
-  if (rest.length === 0) return EMPTY;
+  if (callback !== undefined) {
+    return readScope(callback.body, path, isGroup ? contexts : [...contexts, ...readContext(callback)]);
+  }
+  if (!isGroup || rest.length === 0) return EMPTY;
   const unknown = { path: [...path, undefined], isGroup: false, statement: undefined, scope: EMPTY };
   return { lists: [], calls: [unknown] };
+}
+
+function readContext({ parameters: [context] }: ArrowFunction | FunctionExpression): readonly string[] {
+  return context !== undefined && isIdentifier(context.name) ? [context.name.text] : [];
 }

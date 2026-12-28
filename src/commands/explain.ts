@@ -55,6 +55,7 @@ function describeRule(rule: Rule): readonly string[] {
     `level: ${rule.level}`,
     ...links,
     ...(rule.boundary === undefined ? [] : [`boundary: ${describeBoundary(rule.boundary)}`]),
+    ...(rule.unchanged === undefined ? [] : [`unchanged: ${rule.unchanged.patterns.join(", ")}`]),
   ];
 }
 

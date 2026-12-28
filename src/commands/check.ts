@@ -3,6 +3,7 @@ import { linkChecker } from "../rules/link-targets.ts";
 import { describeLoadFailure, loadRules } from "./load.ts";
 import { exitCodeFor, renderProblems } from "./report.ts";
 import type { Problem, Status } from "../shared/problem.ts";
+import { escapeControls } from "../shared/quote.ts";
 import { RULES_FILE } from "../rules/root.ts";
 import { EVIDENCE_KINDS } from "../rules/rules.ts";
 import type { EvidenceKind, Rule } from "../rules/rules.ts";
@@ -22,19 +23,25 @@ interface Linked {
 export const defaultProducers: Producers = {
   test: async (context) => (await import("../linked-tests/evidence.ts")).createTestProducer()(context),
   boundary: async (context) => (await import("../boundary/boundary.ts")).checkBoundaries(context),
+  unchanged: async (context) => (await import("../unchanged/evidence.ts")).checkUnchanged(context),
 };
 
 export async function checkRepository(root: string, producers: Producers, since?: Since): Promise<CommandOutcome> {
   if (since !== undefined) {
     const { withChanges } = await import("./compare.ts");
     const { describeOpenChange, isOpen } = await import("../since/problems.ts");
+    const { findMachineryProblems } = await import("../since/machinery.ts");
     const { splitExisting } = await import("../since/existing.ts");
     return withChanges(root, since.ref, async (changes, { rules }, base) => {
       const approvals = changes.filter(isOpen).map((change) => describeOpenChange(change, since));
+      const { warnings, note } = collectWarnings(() => findMachineryProblems(root, base, rules, changes));
       const { problems, failures } = await findProblems(root, rules, producers);
       const { added, existing } = await splitExisting(base, rules, problems.get("boundary") ?? []);
-      const outcome = describeFindings({ problems: new Map([...problems, ["boundary", added]]), failures }, approvals);
-      return { ...outcome, stdout: outcome.stdout + countExisting(existing) };
+      const outcome = describeFindings({ problems: new Map([...problems, ["boundary", added]]), failures }, [
+        ...approvals,
+        ...warnings,
+      ]);
+      return { ...outcome, stdout: outcome.stdout + countExisting(existing) + note };
     });
   }
   const source = loadRules(root);
@@ -42,10 +49,19 @@ export async function checkRepository(root: string, producers: Producers, since?
   return describeFindings(await findProblems(root, source.value.rules, producers));
 }
 
-function describeFindings({ problems: found, failures }: Findings, approvals: readonly Problem[] = []): CommandOutcome {
-  const problems = [...approvals, ...[...found.values()].flat()];
+function describeFindings({ problems: found, failures }: Findings, reported: readonly Problem[] = []): CommandOutcome {
+  const problems = [...reported, ...[...found.values()].flat()];
   const code = failures === "" ? exitCodeFor(problems) : 2;
   return { code, stdout: renderProblems(problems), stderr: failures };
+}
+
+function collectWarnings(find: () => readonly Problem[]) {
+  try {
+    return { warnings: find(), note: "" };
+  } catch (cause) {
+    const reason = escapeControls(describeCause(cause) ?? "unexpected error");
+    return { warnings: [], note: `changed test helpers could not be checked: ${reason}\n` };
+  }
 }
 
 function countExisting(count: number | undefined): string {

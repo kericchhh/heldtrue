@@ -49,7 +49,15 @@ export function scriptOf({ scripts }: Manifest, name: string): string {
 
 export function readManifest(path: string): readonly Manifest[] {
   try {
-    const manifest: unknown = JSON.parse(readFileSync(path, "utf8"));
+    return parseManifest(readFileSync(path, "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+export function parseManifest(text: string): readonly Manifest[] {
+  try {
+    const manifest: unknown = JSON.parse(text);
     return isRecord(manifest) ? [manifest] : [];
   } catch {
     return [];

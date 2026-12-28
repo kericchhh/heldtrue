@@ -66,7 +66,7 @@ const failsOn = (name, ...attempts) => () => {
 };
 `;
 
-export const rerun = ({ command }: Runner, file: string, directory?: string) =>
+export const rerun = ({ command }: Pick<Runner, "command">, file: string, directory?: string) =>
   `(fix: ${directory === undefined ? "run" : `cd ${directory} &&`} ${command} ${file})\n`;
 
 export function install(directory: string, ...names: Runner["name"][]) {

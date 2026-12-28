@@ -47,26 +47,26 @@ export function openLinkedFiles(root: string, readBase: (path: string) => string
     const contents = compared(file);
     if (contents.after === undefined && !isNewlyLinked) return [];
     if (kind === "prove") return [describe("proof", file, contents, replaced)];
-    const snapshotFile = snapshotOf(file);
-    const snapshots = compared(snapshotFile);
-    const describeTest = (test: Contents, snapshot: Contents) => [
+    const from = replaced === undefined ? [] : snapshotsOf(replaced);
+    const snapshots = snapshotsOf(file).map((path, index) => ({ path, from: from[index], ...compared(path) }));
+    const describeTest = (test: Contents, keep = (snapshot: Contents) => snapshot) => [
       describe("test", file, test, replaced),
-      describe("snapshot of test", snapshotFile, snapshot, replaced === undefined ? undefined : snapshotOf(replaced)),
+      ...snapshots.map(({ path, from: old, ...snapshot }) => describe("snapshot of test", path, keep(snapshot), old)),
     ];
-    if (fragment === undefined || (isSame(contents) && isSame(snapshots))) return describeTest(contents, snapshots);
+    if (fragment === undefined || [contents, ...snapshots].every(isSame)) return describeTest(contents);
     const before = select(file, contents.before, fragment);
     const after = select(file, contents.after, fragment);
-    if (before === undefined || after === undefined) return describeTest(contents, snapshots);
+    if (before === undefined || after === undefined) return describeTest(contents);
     return describeTest(
       { before: before.text, after: after.text },
-      selectSnapshots(parser, snapshots, { before, after }) ?? snapshots,
+      (snapshot) => selectSnapshots(parser, snapshot, { before, after }) ?? snapshot,
     );
   };
   return { readParts, close: parser.close };
 }
 
-function snapshotOf(file: string): string {
-  return posix.join(posix.dirname(file), "__snapshots__", `${posix.basename(file)}.snap`);
+function snapshotsOf(file: string): readonly string[] {
+  return [posix.join(posix.dirname(file), "__snapshots__", `${posix.basename(file)}.snap`), `${file}.snapshot`];
 }
 
 function isSame({ before, after }: Contents): boolean {

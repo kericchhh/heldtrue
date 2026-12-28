@@ -14,6 +14,7 @@ import type { Tree, TreeFile } from "./tree.ts";
 export interface Base {
   readonly top: string;
   readonly prefix: string;
+  readonly commit: string;
   readonly tree: Tree;
 }
 
@@ -39,12 +40,13 @@ export function openBase(root: string, ref: string): Base {
   if (ref.startsWith("-")) throw new Error('a git ref cannot start with "-"');
   const top = gitLine(root, ["rev-parse", "--show-toplevel"]);
   const prefix = gitLine(root, ["rev-parse", "--show-prefix"]);
-  return { top, prefix, tree: openTree(root, findMergeBase(root, ref)) };
+  const commit = findMergeBase(root, ref);
+  return { top, prefix, commit, tree: openTree(root, commit) };
 }
 
 export function readBaseRules({ top, prefix, tree }: Base): BaseRules {
   const files = tree.files.filter(({ path }) => posix.basename(path) === RULES_FILE);
-  const readFile = (path: string) => tree.follow(`${prefix}${path}`);
+  const readFile = (path: string) => tree.follow(`${prefix}${path}`)?.toString();
   const own = files.find((candidate) => candidate.path === `${prefix}${RULES_FILE}`);
   const gone = files.filter(({ path }) => !isFile(join(top, path))).flatMap((file) => readLost(tree, file));
   const locate = ({ path, ...source }: LostFile) => ({ ...source, file: posix.relative(prefix, path) });

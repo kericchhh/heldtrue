@@ -4,6 +4,7 @@ import { hasKeys } from "../../shared/record.ts";
 const JOBS = {
   jest: async (files: readonly string[]) => (await import("./jest-files.ts")).runFiles(files),
   vitest: async (files: readonly string[]) => (await import("./vitest-files.ts")).runFiles(files),
+  "node:test": async (files: readonly string[]) => (await import("./node-files.ts")).runFiles(files),
   settings: async () => (await import("./vite-settings.ts")).hasTestSettings(),
 };
 
