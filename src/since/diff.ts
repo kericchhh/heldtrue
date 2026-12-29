@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readKeyTexts } from "../rules/toml.ts";
 import { escapeControls, renderLines } from "../shared/quote.ts";
 import { inTemporaryDirectory } from "../shared/temporary.ts";
 import { gitDiff } from "./git.ts";
@@ -15,6 +16,12 @@ export interface FileDiff {
 const USUAL_CONTEXT = 3;
 const WHOLE_FILE = 1_000_000_000;
 const PRINTED_LINES = /[^\n\t]+/gu;
+
+export function splitByRule({ before, after, ...files }: FileDiff): (rule: string) => FileDiff {
+  const old = before === undefined ? undefined : readKeyTexts(before);
+  const current = after === undefined ? undefined : readKeyTexts(after);
+  return (rule) => ({ ...files, before: old && (old.get(rule) ?? ""), after: current && (current.get(rule) ?? "") });
+}
 
 export function renderDiff({ from, to, before, after, isNewlyLinked = false }: FileDiff): string {
   const old = isNewlyLinked && before === after ? undefined : before;

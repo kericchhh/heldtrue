@@ -6,7 +6,7 @@ import { describeReadFailure } from "../shared/read-error.ts";
 import { isRecord } from "../shared/record.ts";
 import { fileReader } from "../shared/repository.ts";
 import { formatSourceError } from "../shared/result.ts";
-import type { Change } from "./changes.ts";
+import type { Change } from "./change.ts";
 import type { Tree } from "./tree.ts";
 
 const STATES = ["pending", "approved", "rejected"] as const;
@@ -27,21 +27,21 @@ interface Approval extends Pick<Change, "rule" | "file" | "change" | "content"> 
   readonly state: State;
   readonly reason?: string;
   readonly since: string;
+  readonly unspaced?: string;
 }
+
+type Identified = Pick<Approval, "rule" | "file" | "change" | "content" | "unspaced">;
 
 export const APPROVALS_FILE = "approvals.toml";
 const TABLE = "approval";
 
 export function trackChanges(root: string, tree: Tree, changes: readonly Change[]): readonly TrackedChange[] {
-  const approvals = new Map<string, Approval>();
-  for (const approval of readApprovals(root)) {
-    const key = identify(approval);
-    if (approvals.has(key)) throw new Error(`${APPROVALS_FILE} lists the same change of "${approval.rule}" twice`);
-    approvals.set(key, approval);
-  }
+  const approvals = readApprovals(root);
+  const repeated = approvals.find((approval, index) => approvals.slice(0, index).some(isSameChange(approval)));
+  if (repeated !== undefined) throw new Error(`${APPROVALS_FILE} lists the same change of "${repeated.rule}" twice`);
   const used = readUsedIds(tree);
   return changes.map((change) => {
-    const approval = approvals.get(identify(change));
+    const approval = approvals.find(isSameChange(change));
     if (approval === undefined || used.has(approval.id)) return change;
     const { state, since, reason } = approval;
     return { ...change, state, since, ...(reason !== undefined && { reason }) };
@@ -54,8 +54,10 @@ export function saveApprovals(
   updates: readonly DecidedChange[],
   current?: readonly Change[],
 ): void {
-  const approvals = new Map(readApprovals(root).map((approval) => [identify(approval), approval]));
-  for (const { rule, file, change, state, reason, since = ref, content } of updates) {
+  let approvals = readApprovals(root);
+  for (const update of updates) {
+    const { rule, file, change, state, reason, since = ref, content, unspaced } = update;
+    const isUpdated = isSameChange(update);
     const kept = {
       id: crypto.randomUUID(),
       rule,
@@ -65,25 +67,31 @@ export function saveApprovals(
       state,
       since,
       content,
+      ...(unspaced !== content && { unspaced }),
     };
-    approvals.set(identify(kept), kept);
+    approvals = [...approvals.filter((approval) => !isUpdated(approval)), kept];
   }
-  if (current !== undefined) dropStale(approvals, ref, current);
+  if (current !== undefined) {
+    approvals = approvals.filter((approval) => approval.since !== ref || current.some(isSameChange(approval)));
+  }
   const path = join(root, APPROVALS_FILE);
   try {
-    if (approvals.size === 0) rmSync(path, { force: true });
-    else writeFileSync(path, stringify({ [TABLE]: [...approvals.values()] }));
+    if (approvals.length === 0) rmSync(path, { force: true });
+    else writeFileSync(path, stringify({ [TABLE]: approvals }));
   } catch {
     throw new Error(`${APPROVALS_FILE} cannot be written`);
   }
 }
 
-function dropStale(approvals: Map<string, Approval>, ref: string, current: readonly Change[]): void {
-  const keys = new Set(current.map(identify));
-  for (const [key, { since }] of approvals) if (since === ref && !keys.has(key)) approvals.delete(key);
+function isSameChange({ rule, file, change, content, unspaced = content }: Identified) {
+  return (other: Identified): boolean =>
+    rule === other.rule &&
+    file === other.file &&
+    change === other.change &&
+    (content === other.content || unspaced === (other.unspaced ?? other.content));
 }
 
-function identify({ rule, file, change, content }: Pick<Change, "rule" | "file" | "change" | "content">): string {
+function identify({ rule, file, change, content }: Identified): string {
   return JSON.stringify([rule, file, change, content]);
 }
 
@@ -127,7 +135,7 @@ function readSource(root: string): string {
 
 function isApproval(entry: unknown): entry is Omit<Approval, "id"> & { readonly id?: string } {
   if (!isRecord(entry)) return false;
-  const { id = "", reason = "", state } = entry;
-  const texts = [entry.rule, entry.file, entry.change, entry.content, entry.since, id, reason];
+  const { id = "", reason = "", state, unspaced = "" } = entry;
+  const texts = [entry.rule, entry.file, entry.change, entry.content, entry.since, id, reason, unspaced];
   return texts.every((text) => typeof text === "string") && STATES.some((known) => known === state);
 }

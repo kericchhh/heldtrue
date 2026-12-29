@@ -35,6 +35,18 @@ export function readToml(source: string): Result<readonly TomlField[]> {
   return mapValue(parseTable(source), (table) => locateFields(table, locateKeys(source)));
 }
 
+export function readKeyTexts(validSource: string): ReadonlyMap<string, string> {
+  const texts = new Map<string, string>();
+  let end = 0;
+  for (const { path, offset } of findKeys(validSource)) {
+    if (offset < end) continue;
+    end = findUnnested(validSource, offset, "\n");
+    const [name = ""] = path;
+    texts.set(name, `${texts.get(name) ?? ""}${validSource.slice(offset, end)}\n`);
+  }
+  return texts;
+}
+
 export function tableFields(field: TomlField): readonly TomlField[] | undefined {
   return isTable(field.value) ? locateFields(field.value, field) : undefined;
 }

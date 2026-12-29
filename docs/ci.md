@@ -90,7 +90,9 @@ Give agents a token that can push branches but cannot merge to `main` or change 
 | Anyone | `heldtrue check --since main`                       | Pending changes warn, so work and commits can go on. |
 | CI     | `check --since … --require-approval`                | Pending changes to blocking rules fail.              |
 
-Commit `approvals.toml` with the change it approves. A record stops counting when that change is edited, and once it is on `main`. Making the same change again later needs a new approval.
+One edit to a file that affects several rules is one question in `review`, and is recorded for each rule. Adding to a boundary's `cannot-import` needs no approval.
+
+Commit `approvals.toml` with the change it approves. A record stops counting when that change is edited, and once it is on `main`. Blank lines added to or removed from a linked test, outside its strings and the comment it starts with, do not count as edits. Making the same change again later needs a new approval.
 
 ## Protecting files
 
