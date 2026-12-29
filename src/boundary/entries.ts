@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { globSync, readdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Packages } from "../shared/packages.ts";
 import { ancestorsOf, isInside, locateFile } from "../shared/repository.ts";
+import { git } from "../since/git.ts";
 
 export type Entry =
   | { readonly kind: "files"; readonly files: ReadonlySet<string> }
@@ -46,12 +46,7 @@ export function readIgnored(realRoot: string): (file: string) => boolean {
 function listIgnored(cwd: string): readonly string[] {
   const args = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"];
   try {
-    return execFileSync("git", args, {
-      cwd,
-      encoding: "utf8",
-      maxBuffer: Infinity,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).split("\0");
+    return git(cwd, args).toString().split("\0");
   } catch {
     return [];
   }
