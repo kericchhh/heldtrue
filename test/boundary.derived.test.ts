@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { owned, derived, worksOut, changes, aliasedProject } from "./boundary.helpers.ts";
-import { heldtrue, incomplete, invoke, makeRepository, pass, toml } from "./repository.helpers.ts";
+import { branchFromMain, git } from "./git.helpers.ts";
+import { cli, heldtrue, incomplete, invoke, makeRepository, pass, toml, writeFiles } from "./repository.helpers.ts";
 
 test("a value worked out again outside its owner only warns, while using the owner stays silent", () => {
   const recalculated = [
@@ -194,4 +197,29 @@ test("a derived value that is missing or reads no property is never a pass", () 
         worksOut("valid src/use.ts:2", "total", "src/cart.ts"),
     ),
   );
+});
+
+test("a pre-commit hook in a linked worktree skips ignored owner and derived violations below the rules directory", () => {
+  const total = "export const total = item => item.price * item.qty;";
+  const root = branchFromMain({
+    ".gitignore": "/app/dist/\n",
+    "app/rules.toml": owned("state", "block", "source.js#state") + derived("total", "warn", "source.js#total"),
+    "app/source.js": toml("export const state = [];", total),
+    "app/use.js": total,
+  });
+  const hooks = join(root, ".git/hooks");
+  mkdirSync(hooks);
+  writeFileSync(join(hooks, "pre-commit"), toml("#!/bin/sh", `cd app && exec "${process.execPath}" "${cli}" check`), {
+    mode: 0o755,
+  });
+  const worktree = join(root, "../linked");
+  git(root, "worktree", "add", "--quiet", "-b", "linked", worktree);
+  writeFiles(worktree, {
+    "app/dist/copy.js": toml('import { state } from "../source.js";', "state.push(1);", total),
+  });
+  assert.deepEqual(invoke(worktree, "git", "commit", "--quiet", "--allow-empty", "--message", "change"), {
+    code: 0,
+    stdout: "",
+    stderr: worksOut("total use.js:1", "total", "source.js"),
+  });
 });
