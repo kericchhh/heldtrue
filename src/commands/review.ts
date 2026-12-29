@@ -4,6 +4,7 @@ import type { State } from "../since/approvals.ts";
 import { renderDiff } from "../since/diff.ts";
 import { describeOpenChange, isOpen } from "../since/problems.ts";
 import type { OpenChange } from "../since/problems.ts";
+import { groupEdits } from "../since/same-edit.ts";
 import { renderLines } from "../shared/quote.ts";
 import { withChanges } from "./compare.ts";
 import { error, type CommandOutcome } from "./outcome.ts";
@@ -25,11 +26,18 @@ export function reviewChanges(root: string, ref: string): Promise<CommandOutcome
     const input = createInterface({ input: process.stdin });
     const answers = input[Symbol.asyncIterator]();
     try {
-      for (const [index, change] of open.entries()) {
-        process.stdout.write(`\n${index + 1} of ${open.length}\n${renderChange(change)}`);
+      const edits = groupEdits(open);
+      for (const [index, edit] of edits.entries()) {
+        const text = edit.map(renderChange).join("") + edit[0].diffs.map(renderDiff).join("");
+        process.stdout.write(`\n${index + 1} of ${edits.length}\n${text}`);
         const state = await askState(answers);
         if (state === undefined) break;
-        if (state !== "skipped") saveApprovals(root, ref, [{ ...change, state }]);
+        if (state === "skipped") continue;
+        saveApprovals(
+          root,
+          ref,
+          edit.map((change) => ({ ...change, state })),
+        );
       }
     } finally {
       input.close();
@@ -38,14 +46,13 @@ export function reviewChanges(root: string, ref: string): Promise<CommandOutcome
   });
 }
 
-function renderChange({ rule, file, line, level, change, state, reason, diffs }: OpenChange): string {
-  const text = renderLines([
+function renderChange({ rule, file, line, level, change, state, reason }: OpenChange): string {
+  return renderLines([
     `${rule} ${file}:${line} (${level})`,
     change,
     ...(state === "rejected" ? ["you rejected this before"] : []),
     ...(reason === undefined ? [] : [`reason: ${reason}`]),
   ]);
-  return text + diffs.map(renderDiff).join("");
 }
 
 async function askState(answers: AsyncIterator<string, unknown>): Promise<State | "skipped" | undefined> {

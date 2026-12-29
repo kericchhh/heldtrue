@@ -7,7 +7,7 @@ import type { Problem } from "../shared/problem.ts";
 import { quote, quoteInFull } from "../shared/quote.ts";
 import { readBaseRules } from "./base.ts";
 import type { Base } from "./base.ts";
-import type { Change } from "./changes.ts";
+import type { Change } from "./change.ts";
 import { listChanged, openEdits } from "./edits.ts";
 
 const MAX_NAMES = 3;

@@ -276,7 +276,7 @@ test("an approval of a linked test outlives edits to other tests but not to its 
   const changedImages = edit(images, entry("undo", "a"), entry("undo", "b"));
   write(changed, changedImages);
   assert.equal(review(root, "approve", "approve").code, 0);
-  assert.deepEqual(checkSinceMain(root), wholeOpen);
+  assert.deepEqual(checkSinceMain(root), incomplete(unchecked));
 
   const others = `${edit(changed, "expect(2)", "expect(4)")}test("more", () => {});\n`.replaceAll("\n", "\r\n");
   const otherImages = `${edit(changedImages, entry("redo", "a"), entry("redo", "b"))}${entry("more", "a")}`;

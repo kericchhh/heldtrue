@@ -9,12 +9,8 @@ import type { Parser } from "../compiler/parser.ts";
 import { isNamed } from "../compiler/syntax.ts";
 import type { NamedTest } from "../linked-tests/test-calls.ts";
 import { joinKept } from "./kept-text.ts";
+import type { Kept, Versions } from "./kept-text.ts";
 import type { Selection } from "./named-tests.ts";
-
-export interface Versions<Value> {
-  readonly before: Value;
-  readonly after: Value;
-}
 
 interface Format {
   readonly header: string;
@@ -39,11 +35,11 @@ export function selectSnapshots(
   parser: Parser,
   snapshots: Versions<string | undefined>,
   { before, after }: Versions<Selection>,
-): Versions<string> | undefined {
+): Versions<Kept> | undefined {
   const linked = [...before.linked, ...after.linked];
   const others = [...before.others, ...after.others];
   const [old, current] = [snapshots.before, snapshots.after].map((text) =>
-    text === undefined ? "" : keepEntries(parser, text, linked, others),
+    text === undefined ? { text: "", cut: [] } : keepEntries(parser, text, linked, others),
   );
   return old === undefined || current === undefined ? undefined : { before: old, after: current };
 }
@@ -53,7 +49,7 @@ function keepEntries(
   text: string,
   linked: readonly NamedTest[],
   others: readonly NamedTest[],
-): string | undefined {
+): Kept | undefined {
   const format = FORMATS.find(({ header }) => text.startsWith(header));
   if (format === undefined) return undefined;
   const source = parser.parse("snapshot.js", text);
@@ -68,7 +64,9 @@ function keepEntries(
     const name = readKey(statement)?.replace(COUNT, "");
     return name !== undefined && isOther(name) && !isLinked(name);
   });
-  return joinKept(source, [statements], new Set(ignored)).replace(HEADER_LINE, "");
+  const kept = joinKept(source, [statements], new Set(ignored));
+  const [header = ""] = HEADER_LINE.exec(text) ?? [];
+  return { text: kept.text.replace(HEADER_LINE, ""), cut: [{ from: 0, to: header.length }, ...kept.cut] };
 }
 
 function readKey(statement: Statement): string | undefined {
