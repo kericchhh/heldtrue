@@ -1,6 +1,5 @@
 import type { Producers } from "../evidence.ts";
 import { RULES_FILE } from "../rules/root.ts";
-import { LINK_KINDS } from "../rules/rules.ts";
 import type { Boundary, Rule } from "../rules/rules.ts";
 import type { Problem } from "../shared/problem.ts";
 import { renderLines } from "../shared/quote.ts";
@@ -9,6 +8,7 @@ import { describeLoadFailure, loadRules } from "./load.ts";
 import { unknownRule, type CommandOutcome } from "./outcome.ts";
 import { renderProblem, sortProblems } from "./report.ts";
 
+const SHOWN_LINKS = ["test", "code", "prove"] as const;
 const STATUSES = ["broken", "flaky", "not checked"] as const;
 
 export async function explainRule(root: string, id: string, producers: Producers): Promise<CommandOutcome> {
@@ -43,7 +43,7 @@ function evidenceStatus(problems: readonly Problem[] = []): string | undefined {
 }
 
 function describeRule(rule: Rule): readonly string[] {
-  const links = LINK_KINDS.flatMap((kind) => {
+  const links = SHOWN_LINKS.flatMap((kind) => {
     const link = rule[kind];
     if (link === undefined) return [];
     return [`${kind}: ${link.file}${link.fragment === undefined ? "" : `#${link.fragment}`}`];

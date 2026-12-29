@@ -11,7 +11,7 @@ import type { Since } from "../since/problems.ts";
 import { describeCause, error, type CommandOutcome } from "./outcome.ts";
 
 interface Findings {
-  readonly problems: ReadonlyMap<EvidenceKind, readonly Problem[]>;
+  readonly problems: ReadonlyMap<EvidenceKind | "code", readonly Problem[]>;
   readonly failures: string;
 }
 
@@ -31,16 +31,19 @@ export async function checkRepository(root: string, producers: Producers, since?
     const { withChanges } = await import("./compare.ts");
     const { describeOpenChange, isOpen } = await import("../since/problems.ts");
     const { findMachineryProblems } = await import("../since/machinery.ts");
+    const { findWeakTests } = await import("./weak.ts");
     const { splitExisting } = await import("../since/existing.ts");
     return withChanges(root, since.ref, async (changes, { rules }, base) => {
       const approvals = changes.filter(isOpen).map((change) => describeOpenChange(change, since));
       const { warnings, note } = collectWarnings(() => findMachineryProblems(root, base, rules, changes));
       const { problems, failures } = await findProblems(root, rules, producers);
+      const reported = [...(problems.get("test") ?? []), ...(problems.get("code") ?? [])];
+      const weak = await findWeakTests(root, base, rules, reported);
       const { added, existing } = await splitExisting(base, rules, problems.get("boundary") ?? []);
-      const outcome = describeFindings({ problems: new Map([...problems, ["boundary", added]]), failures }, [
-        ...approvals,
-        ...warnings,
-      ]);
+      const outcome = describeFindings(
+        { problems: new Map([...problems, ["boundary", added]]), failures: failures + weak.failures },
+        [...approvals, ...warnings, ...weak.problems],
+      );
       return { ...outcome, stdout: outcome.stdout + countExisting(existing) + note };
     });
   }
@@ -72,7 +75,7 @@ function countExisting(count: number | undefined): string {
 
 export async function findProblems(root: string, rules: readonly Rule[], producers: Producers): Promise<Findings> {
   const checkLink = linkChecker(root);
-  const problems = new Map<EvidenceKind, readonly Problem[]>();
+  const problems = new Map<EvidenceKind | "code", readonly Problem[]>();
   let failures = "";
   for (const kind of EVIDENCE_KINDS) {
     const { broken, linked } = readEvidence(kind, rules, checkLink);
@@ -80,10 +83,11 @@ export async function findProblems(root: string, rules: readonly Rule[], produce
     problems.set(kind, [...broken, ...produced.problems]);
     failures += produced.failures;
   }
+  problems.set("code", readEvidence("code", rules, checkLink).broken);
   return { problems, failures };
 }
 
-function readEvidence(kind: EvidenceKind, rules: readonly Rule[], checkLink: ReturnType<typeof linkChecker>) {
+function readEvidence(kind: EvidenceKind | "code", rules: readonly Rule[], checkLink: ReturnType<typeof linkChecker>) {
   const broken: Problem[] = [];
   const linked: Linked[] = [];
   for (const rule of rules) {

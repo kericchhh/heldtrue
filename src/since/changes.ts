@@ -15,13 +15,17 @@ import type { ReadParts } from "./linked-files.ts";
 import { openListedFiles } from "./listed-files.ts";
 import type { CompareListed } from "./listed-files.ts";
 
+type ComparedKind = EvidenceKind | "code";
+
 interface Readers {
   readonly readParts: ReadParts;
   readonly compareListed: CompareListed;
 }
 
-const EVIDENCE_NAMES: Readonly<Record<EvidenceKind, string>> = {
+const COMPARED_KINDS: readonly ComparedKind[] = [...EVIDENCE_KINDS, "code"];
+const EVIDENCE_NAMES: Readonly<Record<ComparedKind, string>> = {
   test: "test link",
+  code: "code link",
   prove: "prove link",
   boundary: "boundary",
   unchanged: "unchanged list",
@@ -53,7 +57,7 @@ export function findChanges(root: string, base: Base, { text, rules }: RulesSour
 }
 
 function describeRemoval(rule: Rule, diff: FileDiff): Change {
-  const before = [unifyLines(rule.promise), rule.level, ...identifyAll(rule, EVIDENCE_KINDS)];
+  const before = [unifyLines(rule.promise), rule.level, ...identifyAll(rule, COMPARED_KINDS)];
   return describeChange({ ...rule, line: 1 }, { change: "rule removed", before, after: undefined }, [diff], diff.to);
 }
 
@@ -61,7 +65,7 @@ function compareRule(before: Rule | undefined, after: Rule, rulesDiff: FileDiff,
   const { readParts, compareListed } = readers;
   if (before === undefined) {
     if (after.level !== "block") return [];
-    const { after: evidence, unspaced, linked } = readEvidence(before, after, EVIDENCE_KINDS, readers);
+    const { after: evidence, unspaced, linked } = readEvidence(before, after, COMPARED_KINDS, readers);
     const describe = (content: unknown) => [unifyLines(after.promise), content];
     const added = { before, after: describe(evidence), unspaced: { after: describe(unspaced.after) } };
     return [describeChange(after, { change: "block rule added", ...added }, [rulesDiff, ...linked])];
@@ -69,11 +73,11 @@ function compareRule(before: Rule | undefined, after: Rule, rulesDiff: FileDiff,
 
   const rule: Rule = before.level === "block" ? { ...after, level: "block" } : after;
   const isMoved = rulesDiff.from !== rulesDiff.to;
-  const isUnchanged = (kind: EvidenceKind) =>
+  const isUnchanged = (kind: ComparedKind) =>
     !isMoved &&
     (identify(before[kind]) === identify(after[kind]) || (kind === "boundary" && isExtended(before, after)));
-  const gained = EVIDENCE_KINDS.filter((kind) => before[kind] === undefined);
-  const evidence = EVIDENCE_KINDS.filter((kind) => before[kind] !== undefined && !isUnchanged(kind)).map((kind) => {
+  const gained = COMPARED_KINDS.filter((kind) => before[kind] === undefined);
+  const evidence = COMPARED_KINDS.filter((kind) => before[kind] !== undefined && !isUnchanged(kind)).map((kind) => {
     const isRemoved = after[kind] === undefined;
     const name = EVIDENCE_NAMES[kind];
     const change = `${name} ${isRemoved ? "removed" : "changed"}`;
@@ -105,7 +109,7 @@ function compareRule(before: Rule | undefined, after: Rule, rulesDiff: FileDiff,
 function readEvidence(
   before: Rule | undefined,
   after: Rule,
-  kinds: readonly EvidenceKind[],
+  kinds: readonly ComparedKind[],
   { readParts, compareListed }: Readers,
 ) {
   const parts = LINK_KINDS.flatMap((kind) => {
@@ -158,9 +162,9 @@ function compareWording(before: Rule, after: Rule): readonly Difference[] {
   return [level, promise].filter((difference) => difference.before !== difference.after);
 }
 
-function identifyAll(rule: Rule, kinds: readonly EvidenceKind[]): readonly (string | undefined)[] {
+function identifyAll(rule: Rule, kinds: readonly ComparedKind[]): readonly (string | undefined)[] {
   return kinds
-    .filter((kind) => kind !== "unchanged" || rule.unchanged !== undefined)
+    .filter((kind) => (kind !== "unchanged" && kind !== "code") || rule[kind] !== undefined)
     .map((kind) => identify(rule[kind]));
 }
 

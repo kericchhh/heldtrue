@@ -8,13 +8,13 @@ You state a promise in plain English and link the evidence for it: a boundary, a
 
 ## Commands
 
-| Command                                   | What it does                                                                 |
-| ----------------------------------------- | ---------------------------------------------------------------------------- |
-| `check`                                   | Checks the evidence for every rule in `rules.toml`.                          |
-| `check --since <ref>`                     | Also asks for approval of weakened rules, changed tests and protected files. |
-| `request <rule> --since <ref> --reason …` | Asks the user to approve a change. Approves nothing.                         |
-| `review --since <ref>`                    | Where the user approves or rejects, in a terminal.                           |
-| `explain <rule>`                          | Shows one rule and its status.                                               |
+| Command                                   | What it does                                                                                           |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `check`                                   | Checks the evidence for every rule in `rules.toml`.                                                    |
+| `check --since <ref>`                     | Also asks for approval of weakened rules, changed tests and protected files, and looks for weak tests. |
+| `request <rule> --since <ref> --reason …` | Asks the user to approve a change. Approves nothing.                                                   |
+| `review --since <ref>`                    | Where the user approves or rejects, in a terminal.                                                     |
+| `explain <rule>`                          | Shows one rule and its status.                                                                         |
 
 To stop weakened rules from reaching `main`, see [running heldtrue in CI](docs/ci.md). It needs branch protection.
 
@@ -35,6 +35,37 @@ These rules are only for `node:test`:
 
 - The whole file also runs when it does not spell out the named test's title, when another test may start a subtest with that name, or when heldtrue cannot parse the file.
 - A failing subtest with the linked name is missed when the file also has a test with that name, and the subtest is started from another file, or by a renamed `test` function with a computed title.
+
+## Weak tests
+
+A test can pass without backing its promise. To find out, name the code the test protects:
+
+```toml
+[free-shipping-from-fifty]
+promise = "Orders of 50 or more ship for free"
+level = "block"
+test = "test/cart.test.ts#free shipping"
+code = "src/cart.ts#shippingFor"
+```
+
+`code` needs a `test` in the same rule and names a top-level function, class or variable. `check --since <ref>` then makes small changes to that code, such as `50` to `51` or `>=` to `>`, and runs the linked test on each one. If the test still passes, it is weak:
+
+```
+free-shipping-from-fifty rules.toml:5 weak test "test/cart.test.ts": src/cart.ts:1 "50" became "51" still passes (fix: add a case that fails on this change)
+```
+
+- A weak test fails `check` for a `block` rule and warns for a `warn` rule. Only the first change that the test misses is shown.
+- This runs only for rules that are new since `<ref>`, or whose `test` link, `code` link or test file changed, and only when the linked test passes. `check` without `--since` never does it.
+- To back a limit, a test needs three values: the limit, one just past it and one well inside. For free shipping from 50, that is 50, 49 and 80.
+- At most 30 changes are tried for each rule, so a test that is not reported can still miss something. Each rule runs its test up to 32 extra times.
+- Constants in the same file that the code reads are changed too.
+- Your files are not touched. The changes are made in a temporary copy, which leaves out files that git ignores, except `node_modules`. A test that needs such a file is reported as `not checked`.
+- Code run from the copy can still reach files outside it, through installed packages and links that leave the repository.
+- Changing or removing `code` needs approval. Adding it to an existing rule does not.
+
+heldtrue first makes the code throw. If the test still passes, it does not run that code and the rule is reported as `not checked`. This also happens when the test imports a built output such as `dist`, because only the source is changed. Link code that the test runs from source. A test that only expects some error passes too: check the error message.
+
+Code with nothing to change, such as a constant string, is also reported as `not checked`.
 
 ## Development
 

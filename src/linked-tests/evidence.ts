@@ -1,6 +1,6 @@
 import type { Producer } from "../evidence.ts";
 import { createCaller } from "./call.ts";
-import type { Caller, Limits, RunResult, TestReport } from "./call.ts";
+import type { Call, Caller, Limits, RunResult, TestReport } from "./call.ts";
 import { findTargets } from "./runners.ts";
 import type { Target } from "./runners.ts";
 import { groupNames, isNamed, PATH_SEPARATOR } from "./names.ts";
@@ -11,9 +11,12 @@ import { RULES_FILE } from "../rules/root.ts";
 import type { Link, Rule } from "../rules/rules.ts";
 
 export interface LinkedTest {
-  readonly rule: Rule;
   readonly link: Link;
   readonly target: Target;
+}
+
+interface RuleTest extends LinkedTest {
+  readonly rule: Rule;
 }
 
 interface Finding extends LinkProblem {
@@ -27,8 +30,6 @@ interface JudgedTest {
 
 type Describe = (names: string, unrun: Finding) => Finding;
 
-const FIVE_MINUTES = 5 * 60 * 1000;
-const TEN_SECONDS = 10 * 1000;
 const RAN: ReadonlySet<TestReport["outcome"]> = new Set(["passed", "flaky", "failed"]);
 const OUTCOMES: Readonly<Record<Exclude<JudgedTest["outcome"], "passed">, Describe>> = {
   failed: (names, { fix }) => ({ status: "failed", message: `failed ${names}`, fix }),
@@ -42,19 +43,31 @@ const OUTCOMES: Readonly<Record<Exclude<JudgedTest["outcome"], "passed">, Descri
 
 export function createTestProducer(limits: Partial<Limits> = {}): Producer {
   return async ({ root, rules }) => {
-    const caller = createCaller(root, { timeoutMs: FIVE_MINUTES, configTimeoutMs: TEN_SECONDS, ...limits });
+    const caller = createCaller(root, limits);
     try {
       return await findProblems(root, rules, caller);
     } finally {
-      caller.close();
+      await caller.close();
     }
   };
+}
+
+export async function openLinkedTest(
+  root: string,
+  link: Link,
+  caller: Caller,
+): Promise<((limitMs?: number) => Promise<boolean>) | undefined> {
+  const [found] = await findTargets(root, [{ link }], caller);
+  if (found === undefined || "message" in found.target) return undefined;
+  const { target } = found;
+  const call = await describeCall(root, target, [{ link, target }]);
+  return async (limitMs) => judge([await caller.runOnce(call, limitMs)], link, target).length === 0;
 }
 
 async function findProblems(root: string, rules: readonly Rule[], caller: Caller): Promise<readonly Problem[]> {
   const links = rules.flatMap((rule) => (rule.test === undefined ? [] : [{ rule, link: rule.test }]));
   const problems: Problem[] = [];
-  const calls = new Map<string, { readonly target: Target; readonly tests: LinkedTest[] }>();
+  const calls = new Map<string, { readonly target: Target; readonly tests: RuleTest[] }>();
   for (const { rule, link, target } of await findTargets(root, links, caller)) {
     if ("message" in target) {
       problems.push(describe(rule, link, target));
@@ -66,19 +79,26 @@ async function findProblems(root: string, rules: readonly Rule[], caller: Caller
     }
   }
   for (const { target: call, tests } of calls.values()) {
-    const results = await caller.runTwice({
-      job: call.runner.name,
-      directory: call.directory,
-      files: unique(tests.map(({ target }) => target.file)),
-      names:
-        call.runner.name === "node:test" ? (await import("./filter.ts")).findNames(root, tests) : groupNames(tests),
-      nodeOptions: call.nodeOptions,
-    });
+    const results = await caller.runTwice(await describeCall(root, call, tests));
     for (const { rule, link, target } of tests) {
       for (const finding of judge(results, link, target)) problems.push(describe(rule, link, finding));
     }
   }
   return problems;
+}
+
+async function describeCall(
+  root: string,
+  { runner: { name }, directory, nodeOptions }: Target,
+  tests: readonly LinkedTest[],
+): Promise<Call> {
+  return {
+    job: name,
+    directory,
+    files: unique(tests.map(({ target }) => target.file)),
+    names: name === "node:test" ? (await import("./filter.ts")).findNames(root, tests) : groupNames(tests),
+    nodeOptions,
+  };
 }
 
 function describe(rule: Rule, link: Link, { status = "not checked", message, fix }: Finding): Problem {
