@@ -45,6 +45,7 @@ export interface Rule {
   readonly promise: string;
   readonly level: Level;
   readonly test?: Link;
+  readonly code?: Link;
   readonly prove?: Link;
   readonly boundary?: Boundary;
   readonly unchanged?: FileList;
@@ -66,6 +67,7 @@ const RULE_READERS: FieldReaders<RuleFields> = {
   promise: (field) => mapValue(readText(field), (promise) => ({ promise })),
   level: (field) => mapValue(readLevel(field), (level) => ({ level })),
   test: (field) => mapValue(readLink(field), (test) => ({ test })),
+  code: (field) => mapValue(readNamedLink(field), ({ file, name, line }) => ({ code: { file, fragment: name, line } })),
   prove: (field) => mapValue(readLink(field), (prove) => ({ prove })),
   boundary: (field) => mapValue(readBoundary(field), (boundary) => ({ boundary })),
   unchanged: (field) => mapValue(readFileList(field), (unchanged) => ({ unchanged })),
@@ -73,8 +75,8 @@ const RULE_READERS: FieldReaders<RuleFields> = {
 const BOUNDARY_READERS: FieldReaders<BoundaryFields> = {
   from: (field) => mapValue(readText(field), (from) => ({ from })),
   "cannot-import": (field) => mapValue(readTextList(field), (cannotImport) => ({ cannotImport })),
-  owner: (field) => mapValue(readNamedLink("owner", field), (owner) => ({ owner })),
-  derived: (field) => mapValue(readNamedLink("derived", field), (derived) => ({ derived })),
+  owner: (field) => mapValue(readNamedLink(field), (link) => ({ owner: { key: "owner", ...link } })),
+  derived: (field) => mapValue(readNamedLink(field), (link) => ({ derived: { key: "derived", ...link } })),
 };
 
 export function parseRules(source: string): Result<readonly Rule[]> {
@@ -106,6 +108,9 @@ function readRule(field: TomlField): Result<Rule> {
 function completeRule(id: string, line: number, draft: Partial<RuleFields>): Result<Rule> {
   const { promise, level = DEFAULT_LEVEL, ...evidence } = draft;
   if (promise === undefined) return fail(line, `rule ${quote(id)} is missing "promise"`);
+  if (evidence.code !== undefined && evidence.test === undefined) {
+    return fail(evidence.code.line, `rule ${quote(id)} has "code" but no "test": add the test that protects it`);
+  }
   if (Object.keys(evidence).length === 0) {
     return fail(line, `rule ${quote(id)} has no evidence: add "test", "prove", "boundary" or "unchanged"`);
   }
@@ -131,13 +136,13 @@ function readBoundary(field: TomlField): Result<Boundary> {
   return succeed({ from, cannotImport, line: field.line });
 }
 
-function readNamedLink(key: LinkBoundary["key"], field: TomlField): Result<LinkBoundary> {
+function readNamedLink(field: TomlField): Result<Omit<LinkBoundary, "key">> {
   const link = readLink(field);
   if (!link.ok) return link;
   const { file, fragment: name, line } = link.value;
   return name === undefined
-    ? fail(line, `"${key}" must be a link like "path/to/file#name"`)
-    : succeed({ key, file, name, line });
+    ? fail(line, `"${field.key}" must be a link like "path/to/file#name"`)
+    : succeed({ file, name, line });
 }
 
 function readFields<Fields>(fields: readonly TomlField[], readers: FieldReaders<Fields>): Result<Partial<Fields>> {

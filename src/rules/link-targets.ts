@@ -29,13 +29,19 @@ export function linkChecker(root: string): (key: string, link: Link) => LinkProb
   });
   return (key, { file, fragment }) => {
     const linked = readLinked(file);
-    const problem = "has" in linked ? findMissingFragment(linked, key === "test" ? undefined : fragment) : linked;
+    const problem = "has" in linked ? findMissingFragment(linked, key, fragment) : linked;
     return problem && { ...problem, message: `${key} ${quote(file)} ${problem.message}` };
   };
 }
 
-function findMissingFragment({ has }: LinkedFile, fragment?: string): LinkProblem | undefined {
-  if (fragment === undefined || has(fragment)) return undefined;
+function findMissingFragment({ has }: LinkedFile, key: string, fragment?: string): LinkProblem | undefined {
+  if (key === "test" || fragment === undefined || has(fragment)) return undefined;
+  if (key === "code") {
+    return {
+      message: `has no declaration named ${quote(fragment)}`,
+      fix: "name a top-level function, class or constant",
+    };
+  }
   return { message: `has no ${quote(fragment)}`, fix: "add it to the file or correct the link" };
 }
 

@@ -1,6 +1,7 @@
 import { fork } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { extname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { beforeInterrupt } from "../shared/interrupt.ts";
 import type { Reply, Request } from "./in-runner/child.ts";
@@ -20,7 +21,7 @@ export type Names = Readonly<Record<string, readonly string[]>>;
 type Failure = "failed" | "timed out";
 export type RunResult = readonly ModuleReport[] | Failure;
 
-interface Call {
+export interface Call {
   readonly job: "vitest" | "jest" | "node:test";
   readonly directory: string;
   readonly files: readonly string[];
@@ -33,51 +34,63 @@ export interface Limits {
   readonly configTimeoutMs: number;
 }
 
+export type Environment = Readonly<Record<string, string | undefined>>;
+
 interface Child {
   readonly ask: (request: Request, limitMs: number) => Promise<Reply | Failure>;
   readonly isAlive: () => boolean;
-  readonly stop: () => void;
+  readonly stop: () => Promise<void>;
 }
 
 export interface Caller {
   readonly hasTestSettings: (directory: string) => Promise<boolean | { readonly slow: string }>;
   readonly runTwice: (call: Call) => Promise<readonly RunResult[]>;
-  readonly close: () => void;
+  readonly runOnce: (call: Call, limitMs?: number) => Promise<RunResult>;
+  readonly close: () => Promise<void>;
 }
 
 const CHILD = fileURLToPath(new URL(`in-runner/child${extname(import.meta.filename)}`, import.meta.url));
+const FIVE_MINUTES = 5 * 60 * 1000;
+const TEN_SECONDS = 10 * 1000;
+const END_LIMIT_MS = 1000;
+const END_POLL_MS = 5;
 const VITEST_ENV = { TEST: "true", VITEST: "true" };
 
-export function createCaller(root: string, { timeoutMs, configTimeoutMs }: Limits): Caller {
+export function createCaller(root: string, limits: Partial<Limits> = {}, env: Environment = {}): Caller {
+  const { timeoutMs = FIVE_MINUTES, configTimeoutMs = TEN_SECONDS } = limits;
   const known = new Map<string, boolean>();
   let slow: string | undefined;
   let warm: Child | undefined;
-  const takeWarm = () => {
+  const takeWarm = async () => {
     const child = warm;
     warm = undefined;
     if (child?.isAlive() === true) return child;
-    child?.stop();
+    await child?.stop();
     return undefined;
   };
-  const run = async ({ job, directory, files, names, nodeOptions }: Call, ready?: Child): Promise<RunResult> => {
+  const run = async ({ job, directory, files, names, nodeOptions }: Call, limitMs = timeoutMs, ready?: Child) => {
     const cwd = join(root, directory);
-    const child = ready ?? startChild(job, cwd, nodeOptions);
+    const child = ready ?? startChild(job, cwd, nodeOptions, env);
     try {
-      const reply = await child.ask({ job, directory: cwd, files, names }, timeoutMs);
+      const reply = await child.ask({ job, directory: cwd, files, names }, limitMs);
       return typeof reply === "boolean" ? "failed" : reply;
     } finally {
-      child.stop();
+      await child.stop();
     }
   };
+  const runOnce = async (call: Call, limitMs?: number): Promise<RunResult> =>
+    run(call, limitMs, call.job === "vitest" ? await takeWarm() : undefined);
+  const close = async () => (await takeWarm())?.stop();
   return {
+    runOnce,
     hasTestSettings: async (directory) => {
       const answer = known.get(directory);
       if (answer !== undefined) return answer;
       if (slow !== undefined) return { slow };
       const cwd = join(root, directory);
-      warm = takeWarm() ?? startChild("vitest", cwd, []);
+      warm = (await takeWarm()) ?? startChild("vitest", cwd, [], env);
       const reply = await warm.ask({ job: "settings", directory: cwd, files: [], names: {} }, configTimeoutMs);
-      if (typeof reply === "string") takeWarm()?.stop();
+      if (typeof reply === "string") await close();
       if (reply === "timed out") {
         slow = directory;
         return { slow };
@@ -86,14 +99,14 @@ export function createCaller(root: string, { timeoutMs, configTimeoutMs }: Limit
       return reply !== false;
     },
     runTwice: async (call) => {
-      const first = await run(call, call.job === "vitest" ? takeWarm() : undefined);
+      const first = await runOnce(call);
       return typeof first === "string" ? [first] : [first, await run(call)];
     },
-    close: () => takeWarm()?.stop(),
+    close,
   };
 }
 
-function startChild(job: Call["job"], cwd: string, nodeOptions: readonly string[]): Child {
+function startChild(job: Call["job"], cwd: string, nodeOptions: readonly string[], env: Environment): Child {
   const child = fork(CHILD, {
     cwd,
     detached: true,
@@ -101,6 +114,7 @@ function startChild(job: Call["job"], cwd: string, nodeOptions: readonly string[
       ...(job === "node:test" ? {} : { NODE_ENV: "test" }),
       ...process.env,
       ...(job === "vitest" ? VITEST_ENV : {}),
+      ...env,
       NODE_TEST_CONTEXT: undefined,
     },
     execArgv: [...nodeOptions],
@@ -134,9 +148,11 @@ function startChild(job: Call["job"], cwd: string, nodeOptions: readonly string[
       }
     },
     isAlive: () => child.connected,
-    stop: () => {
+    stop: async () => {
       allowInterrupt();
       killGroup(child);
+      const start = performance.now();
+      while (isGroupRunning(child) && performance.now() - start < END_LIMIT_MS) await sleep(END_POLL_MS);
     },
   };
 }
@@ -151,5 +167,14 @@ function killGroup(child: ChildProcess): void {
     process.kill(-child.pid, "SIGKILL");
   } catch {
     child.kill("SIGKILL");
+  }
+}
+
+function isGroupRunning({ pid }: ChildProcess): boolean {
+  if (pid === undefined) return false;
+  try {
+    return process.kill(-pid, 0);
+  } catch {
+    return false;
   }
 }
