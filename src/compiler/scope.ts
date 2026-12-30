@@ -16,6 +16,7 @@ import {
   isModuleBlock,
   isModuleDeclaration,
   isParameterDeclaration,
+  isPropertyAccessExpression,
   isSourceFile,
   isVariableDeclaration,
   isVariableDeclarationList,
@@ -24,7 +25,7 @@ import {
 import type { BindingElement, Node, ParameterDeclaration, VariableDeclaration } from "typescript/ast";
 import { NAMESPACE, readImport } from "./facts.ts";
 import type { Binding } from "./facts.ts";
-import { nameText } from "./syntax.ts";
+import { descendants, nameText } from "./syntax.ts";
 
 const scopes = new WeakMap<Node, ReadonlyMap<string | undefined, Node>>();
 
@@ -34,6 +35,15 @@ export function findLocal(node: Node, name: string): Node | undefined {
     if (found !== undefined) return found;
   }
   return undefined;
+}
+
+export function isFromArguments(expression: Node): boolean {
+  return descendants(expression).some(
+    (node) =>
+      isIdentifier(node) &&
+      !(isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
+      isParameter(findLocal(expression, node.text)),
+  );
 }
 
 export function declaredIn(scope: Node, name: string): Node | undefined {
@@ -53,6 +63,11 @@ export function requireBinding(declaration: Node): Binding | undefined {
 function required(initializer: Node | undefined, name: string): Binding | undefined {
   const reference = initializer && readImport(initializer)?.reference;
   return reference?.isRequire === true ? { reference, name } : undefined;
+}
+
+function isParameter(declaration: Node | undefined): boolean {
+  if (declaration === undefined) return false;
+  return isBindingElement(declaration) ? isParameter(declaration.parent.parent) : isParameterDeclaration(declaration);
 }
 
 function valueName(node: Node): string | undefined {

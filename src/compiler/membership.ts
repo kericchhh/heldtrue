@@ -13,32 +13,36 @@ import {
 } from "typescript/ast";
 import type { Node, SourceFile } from "typescript/ast";
 import { bindingsIn, exportedValues, readExported } from "./computations.ts";
-import { Constants, idOf, strip } from "./constants.ts";
+import { Constants, idOf } from "./constants.ts";
 import type { Collection, Constant, Declared, Member } from "./constants.ts";
 import { Decisions, subjectName } from "./decisions.ts";
 import type { Found } from "./decisions.ts";
 import { readLocals } from "./facts.ts";
 import type { Binding } from "./facts.ts";
+import { isFromArguments } from "./scope.ts";
 import type { Locate } from "./trace.ts";
-import { descendants, isNamed, lineOf, nameText } from "./syntax.ts";
+import { descendants, isNamed, lineOf, nameText, strip } from "./syntax.ts";
 
 export type { Locate } from "./trace.ts";
 
-export interface OwnedSet {
+interface Decided {
+  readonly reads: readonly string[];
+}
+
+export interface OwnedSet extends Decided {
   readonly values: ReadonlyMap<Member, Constant>;
   readonly heads: readonly string[];
-  readonly names: readonly string[];
+  readonly chain: readonly Declared[];
   readonly subject: string;
   readonly isTypeof: boolean;
   readonly ownName: string;
   readonly text: string;
 }
 
-export type Owned = OwnedSet | { readonly unknown: string } | undefined;
+export type Owned = OwnedSet | (Decided & { readonly unknown: string }) | undefined;
 
 export interface Scan {
   readonly copies: readonly { readonly line: number; readonly uses: readonly Binding[] }[];
-  readonly changes: boolean;
   readonly aliases: readonly string[];
 }
 
@@ -62,15 +66,19 @@ export class Sets {
   }
 
   readOwned(path: string, name: string): Owned {
-    const exported = readExported(this.#constants.source(path), name);
+    const source = this.#constants.source(path);
+    const exported = readExported(source, name);
     const test = exported && this.#decisions.decidedBy(exported.declarations, path);
     if (exported === undefined || test === undefined) return undefined;
-    const { collection, subject, set } = test;
-    if (collection === undefined) return { unknown: set.getText() };
+    const { collection, subject, set, lookups } = test;
+    const outside = lookups.filter((lookup) => !isFromArguments(lookup));
+    const reads = readExported(source, name, outside)?.reads ?? exported.reads;
+    if (collection === undefined) return { reads, unknown: set.getText() };
     return {
+      reads,
       values: collection.values,
       heads: collection.heads.map(idOf),
-      names: collection.heads.flatMap((head) => this.#namesOf(head)),
+      chain: collection.chain,
       subject: subjectName(subject),
       isTypeof: isTypeOfExpression(strip(subject)),
       ownName: exported.ownName,
@@ -78,12 +86,40 @@ export class Sets {
     };
   }
 
+  inspect(path: string, { chain }: OwnedSet) {
+    const ids = new Set(chain.map(idOf));
+    return this.#constants.borrow(path, (source) => ({
+      isChanged: [...ids].some((id) => this.#constants.mutatedIn(path).has(id)),
+      exported: source.statements.flatMap(exportedValues).flatMap(([name]) => {
+        const declared = this.#constants.exported(path, name);
+        return declared && ids.has(idOf(declared)) ? [name] : [];
+      }),
+    }));
+  }
+
+  trace(files: readonly string[], owned: OwnedSet) {
+    const names = new Set(owned.chain.flatMap((link) => this.#namesOf(link)));
+    const asDefault = owned.chain.filter((link) => this.#namesOf(link).includes("default"));
+    const defaults = new Set(asDefault.map(({ path }) => path));
+    const pending = new Set(files);
+    for (const name of names) {
+      for (const file of name === "default" ? [] : pending) {
+        if (!this.#text(file).includes(name)) continue;
+        pending.delete(file);
+        const { isChanged, exported } = this.inspect(file, owned);
+        if (isChanged) return { isChanged, defaults };
+        if (exported.includes("default")) defaults.add(file);
+        for (const other of exported) names.add(other);
+      }
+    }
+    return { isChanged: false, defaults };
+  }
+
   scan(path: string, owned: OwnedSet, names: readonly string[]): Scan | undefined {
     const text = this.#text(path);
     if (!names.some((name) => text.includes(name)) && !holdsAll(text, owned.values)) return undefined;
     return this.#constants.borrow(path, (source) => ({
       copies: this.#copies(source, path, owned),
-      changes: owned.heads.some((id) => this.#constants.mutatedIn(path).has(id)),
       aliases: this.#aliases(source, path, owned),
     }));
   }
@@ -113,8 +149,9 @@ export class Sets {
   }
 
   #namesOf({ path, node }: Declared): readonly string[] {
+    if (isPropertyAssignment(node)) return [];
     const name = isVariableDeclaration(node) ? nameText(node.name) : undefined;
-    return name === undefined ? [] : exportNames(this.#constants.source(path), name);
+    return name === undefined ? ["default"] : exportNames(this.#constants.source(path), name);
   }
 }
 
@@ -124,11 +161,11 @@ function isCopy({ node, test: { collection, subject } }: Found, owned: OwnedSet)
   return owned.values.size > 2 || subjectName(subject) === owned.subject || isNamedAfter(node, owned.ownName);
 }
 
-function isSame({ values, ids }: Collection, owned: OwnedSet): boolean {
+function isSame({ values, chain }: Collection, owned: OwnedSet): boolean {
   return (
     values.size === owned.values.size &&
     [...values.values()].every((constant) => isSameMember(constant, owned.values.get(constant.value))) &&
-    !ids.some((id) => owned.heads.includes(id))
+    !chain.some((link) => owned.heads.includes(idOf(link)))
   );
 }
 

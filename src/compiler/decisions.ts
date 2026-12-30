@@ -17,14 +17,15 @@ import {
   SyntaxKind,
 } from "typescript/ast";
 import type { BinaryExpression, CallExpression, Node, PrefixUnaryExpression, SourceFile } from "typescript/ast";
-import { merge, readLiteral, single, strip } from "./constants.ts";
+import { merge, readLiteral, single } from "./constants.ts";
 import type { Collection, Constant, Constants } from "./constants.ts";
-import { descendants, isNamed } from "./syntax.ts";
+import { descendants, isNamed, strip } from "./syntax.ts";
 
 export interface Test {
   readonly subject: Node;
   readonly negated: boolean;
   readonly set: Node;
+  readonly lookups: readonly Node[];
   readonly collection: Collection | undefined;
 }
 
@@ -97,9 +98,8 @@ export class Decisions {
 
   #decide(node: Node, path: string): Test | undefined {
     const value = strip(node);
-    if (!isBinaryExpression(value)) return this.#testOf(value, path);
-    const negated = CHAINS.get(value.operatorToken.kind);
-    if (negated === undefined) return undefined;
+    if (!isBinaryExpression(value) || !CHAINS.has(value.operatorToken.kind)) return this.#testOf(value, path);
+    const negated = CHAINS.get(value.operatorToken.kind) === true;
     const { operands } = flatten(value);
     const rest = negated ? operands.filter((operand) => guardedName(operand) === undefined) : operands;
     const [only, ...others] = rest;
@@ -130,7 +130,8 @@ export class Decisions {
     if (kind === undefined || readLiteral(strip(subject)) !== undefined) return undefined;
     const collection = this.#constants.collectionOf(callee.expression, path);
     const isKnown = collection?.kind === kind;
-    return { subject, negated: false, set: callee.expression, collection: isKnown ? collection : undefined };
+    const set = callee.expression;
+    return { subject, negated: false, set, lookups: [set], collection: isKnown ? collection : undefined };
   }
 
   #comparison(comparison: BinaryExpression, path: string): Test | undefined {
@@ -140,7 +141,7 @@ export class Decisions {
     const [first, second] = this.#sides(left, right, path);
     const constant = first ?? second;
     if (constant === undefined || (first !== undefined && second !== undefined)) return undefined;
-    return { subject: first ? right : left, negated, set: comparison, collection: single(constant) };
+    return { subject: first ? right : left, negated, set: comparison, lookups: [], collection: single(constant) };
   }
 
   #sides(left: Node, right: Node, path: string): readonly (Constant | undefined)[] {
@@ -199,7 +200,7 @@ function union(tests: readonly (Test | undefined)[], negated: boolean): Test | u
   if (new Set(known.map(({ subject }) => textOf(subject))).size > 1) return undefined;
   const unknown = known.find(({ collection }) => collection === undefined);
   const collection = unknown ? undefined : merge(known.flatMap((test) => test.collection ?? []));
-  return { ...first, set: (unknown ?? first).set, collection };
+  return { ...first, set: (unknown ?? first).set, lookups: known.flatMap(({ lookups }) => lookups), collection };
 }
 
 function flatten(chain: BinaryExpression) {

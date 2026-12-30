@@ -82,7 +82,7 @@ export function bindingsIn(nodes: readonly Node[], locals: ReadonlyMap<string, B
   );
 }
 
-export function readExported(source: SourceFile, name: string): Exported | undefined {
+export function readExported(source: SourceFile, name: string, ignored: readonly Node[] = []): Exported | undefined {
   const locals = source.statements.flatMap((statement): readonly Node[] =>
     isVariableStatement(statement)
       ? statement.declarationList.declarations
@@ -106,10 +106,12 @@ export function readExported(source: SourceFile, name: string): Exported | undef
     return local === undefined ? [value] : locals.filter((declaration) => localName(declaration) === local);
   });
   const ownName = name === "default" ? matching.flatMap(([, value]) => localName(value) ?? []).join() : name;
+  const skipped = new Set(ignored.flatMap(descendants));
+  const read = parts.flatMap(descendants).filter((node) => !skipped.has(node));
   return {
     ownName,
     names: matching.map(([exported]) => exported),
-    reads: ownName === "" ? [] : parts.flatMap(descendants).flatMap(readProperty),
+    reads: ownName === "" ? [] : read.flatMap(readProperty),
     declarations,
   };
 }

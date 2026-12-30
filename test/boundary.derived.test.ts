@@ -192,8 +192,8 @@ test("a derived value that is missing or reads no property is never a pass", () 
               "(fix: export it from the file or correct the link)\n",
           )
           .join("") +
-        'count rules.toml:16 boundary "count" cannot be analysed: derived supports functions that read properties or test membership in a constant set (fix: verify it by hand)\n' +
-        'alias rules.toml:24 boundary "alias" cannot be analysed: derived supports functions that read properties or test membership in a constant set (fix: verify it by hand)\n' +
+        'count rules.toml:16 boundary "count" cannot be analysed: derived supports functions that read properties, or whose whole result is a test for membership in a constant set (fix: verify it by hand)\n' +
+        'alias rules.toml:24 boundary "alias" cannot be analysed: derived supports functions that read properties, or whose whole result is a test for membership in a constant set (fix: verify it by hand)\n' +
         worksOut("valid src/use.ts:2", "total", "src/cart.ts"),
     ),
   );

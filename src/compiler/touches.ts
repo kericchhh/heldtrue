@@ -11,6 +11,7 @@ import {
   isObjectLiteralExpression,
   isPostfixUnaryExpression,
   isPrefixUnaryExpression,
+  isPropertyAccessExpression,
   isPropertyAssignment,
   isSpreadAssignment,
   isSpreadElement,
@@ -40,6 +41,14 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "getOrInsert",
   "getOrInsertComputed",
 ]);
+
+const REORDERING: ReadonlySet<string> = new Set(["sort", "reverse"]);
+
+export function changedObjects(node: Node): readonly Node[] {
+  const isReorder =
+    isCallExpression(node) && isPropertyAccessExpression(node.expression) && REORDERING.has(node.expression.name.text);
+  return isReorder ? [] : touchedObjects(node);
+}
 
 export function touchedObjects(node: Node): readonly Node[] {
   if (!isCallExpression(node)) return changedTargets(node).map(({ expression }) => expression);
