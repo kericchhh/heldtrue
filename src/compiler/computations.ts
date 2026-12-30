@@ -58,6 +58,7 @@ export interface Exported {
   readonly ownName: string;
   readonly names: readonly string[];
   readonly reads: readonly string[];
+  readonly declarations: readonly Node[];
 }
 
 type ExportedValue = readonly [name: string, value: Node];
@@ -69,18 +70,16 @@ export function readComputations(source: SourceFile, name: string): readonly Com
   return descendants(source).flatMap((node) => {
     const nodes = computedParts(node, name).flatMap(descendants);
     if (nodes.length === 0) return [];
-    return [
-      {
-        line: lineOf(source, node),
-        reads: nodes.flatMap(readProperty),
-        uses: nodes.flatMap((part) =>
-          isIdentifier(part) && (isPropertyAccessExpression(part.parent) || isQualifiedName(part.parent))
-            ? []
-            : (readBinding(part, locals) ?? []),
-        ),
-      },
-    ];
+    return [{ line: lineOf(source, node), reads: nodes.flatMap(readProperty), uses: bindingsIn(nodes, locals) }];
   });
+}
+
+export function bindingsIn(nodes: readonly Node[], locals: ReadonlyMap<string, Binding>): readonly Binding[] {
+  return nodes.flatMap((part) =>
+    isIdentifier(part) && (isPropertyAccessExpression(part.parent) || isQualifiedName(part.parent))
+      ? []
+      : (readBinding(part, locals) ?? []),
+  );
 }
 
 export function readExported(source: SourceFile, name: string): Exported | undefined {
@@ -102,11 +101,16 @@ export function readExported(source: SourceFile, name: string): Exported | undef
     if (local === undefined) return isPlainRead(value) ? [] : [value];
     return locals.flatMap((declaration) => computedParts(declaration, local));
   });
+  const declarations = matching.flatMap(([, value]) => {
+    const local = localName(value);
+    return local === undefined ? [value] : locals.filter((declaration) => localName(declaration) === local);
+  });
   const ownName = name === "default" ? matching.flatMap(([, value]) => localName(value) ?? []).join() : name;
   return {
     ownName,
     names: matching.map(([exported]) => exported),
     reads: ownName === "" ? [] : parts.flatMap(descendants).flatMap(readProperty),
+    declarations,
   };
 }
 
@@ -115,7 +119,7 @@ function localName(value: Node): string | undefined {
   return isVariableDeclaration(value) || isFunctionDeclaration(value) ? (nameText(value.name) ?? "") : undefined;
 }
 
-function exportedValues(statement: Node): readonly ExportedValue[] {
+export function exportedValues(statement: Node): readonly ExportedValue[] {
   if (isExportDeclaration(statement)) {
     const { exportClause } = statement;
     return exportClause && isNamedExports(exportClause)

@@ -19,10 +19,10 @@ import {
 import type { AccessExpression, Node } from "typescript/ast";
 import { accessedName, isWrapper } from "./syntax.ts";
 
-const MUTATING_FUNCTIONS: Readonly<Partial<Record<string, readonly string[]>>> = {
-  Object: ["assign", "defineProperty", "defineProperties", "setPrototypeOf"],
-  Reflect: ["set", "defineProperty", "deleteProperty"],
-};
+const MUTATING_FUNCTIONS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["Object", ["assign", "defineProperty", "defineProperties", "setPrototypeOf"]],
+  ["Reflect", ["set", "defineProperty", "deleteProperty"]],
+]);
 export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "push",
   "set",
@@ -49,7 +49,7 @@ export function touchedObjects(node: Node): readonly Node[] {
   if (
     method !== undefined &&
     isIdentifier(expression) &&
-    MUTATING_FUNCTIONS[expression.text]?.includes(method) === true
+    MUTATING_FUNCTIONS.get(expression.text)?.includes(method) === true
   ) {
     return node.arguments.slice(0, 1);
   }
