@@ -35,8 +35,8 @@ async function interrupt(root: string) {
   assert.throws(() => process.kill(group, 0), { code: "ESRCH" });
 }
 
-describeRunners(({ name, imports }) => {
-  test(INTERRUPTED, { timeout: 30_000 }, () => interrupt(runnerRepository(name, waiting(imports("test")))));
+describeRunners(({ installs, imports }) => {
+  test(INTERRUPTED, { timeout: 30_000 }, () => interrupt(runnerRepository(installs, waiting(imports("test")))));
 });
 
 describe("node:test", () => {

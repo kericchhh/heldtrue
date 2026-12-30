@@ -12,7 +12,7 @@ import type { Link } from "../rules/rules.ts";
 
 interface Runner {
   readonly name: "vitest" | "jest" | "node:test";
-  readonly version?: string;
+  readonly versions?: readonly string[];
   readonly command: string;
   readonly config?: RegExp;
   readonly custom: string;
@@ -44,16 +44,17 @@ interface Package {
   readonly manifest: Manifest;
 }
 
+export const VITEST_CONFIG = /^vite(?:st)?\.config\.[cm]?[jt]s$/u;
 const VITEST: Runner = {
   name: "vitest",
-  version: "5",
+  versions: ["4.1", "5"],
   command: "npx vitest run",
-  config: /^vite(?:st)?\.config\.[cm]?[jt]s$/u,
+  config: VITEST_CONFIG,
   custom: "runner",
 };
 const JEST: Runner = {
   name: "jest",
-  version: "30",
+  versions: ["30"],
   command: "npx jest --runTestsByPath",
   config: /^jest\.config\.(?:[cm]?[jt]s|json)$/u,
   custom: "runner and testRunner",
@@ -165,7 +166,7 @@ function chooseRunner(source: string, packages: readonly Package[]): Runner | Li
   if (others.length > 0) {
     return { message: "has both vitest and jest", fix: 'import from "vitest" or list one runner' };
   }
-  return runner ?? { message: "has no supported runner", fix: "add vitest 5 or jest 30 to package.json" };
+  return runner ?? { message: "has no supported runner", fix: "add vitest 4.1 or 5, or jest 30, to package.json" };
 }
 
 function listedRunners(packages: readonly Package[]): readonly Runner[] {
@@ -176,14 +177,15 @@ function listedRunners(packages: readonly Package[]): readonly Runner[] {
   );
 }
 
-function findVersionProblem({ name, version }: Runner, installed: string | undefined): LinkProblem | undefined {
-  if (version === undefined) return undefined;
+function findVersionProblem({ name, versions }: Runner, installed: string | undefined): LinkProblem | undefined {
+  if (versions === undefined) return undefined;
   if (installed === undefined) {
     return { message: `needs ${name}, which is not installed`, fix: "install the project's dependencies" };
   }
-  return installed.startsWith(`${version}.`)
-    ? undefined
-    : { message: `needs ${name} ${version}, found ${installed}`, fix: `upgrade ${name}` };
+  if (versions.some((version) => installed.startsWith(`${version}.`))) return undefined;
+  const supported = `${name} ${versions.join(" or ")}`;
+  const isNewer = Number(installed.split(".")[0]) > Number(versions.at(-1));
+  return { message: `needs ${supported}, found ${installed}`, fix: isNewer ? `use ${supported}` : `upgrade ${name}` };
 }
 
 function installedVersion(directory: string, name: string): string | undefined {

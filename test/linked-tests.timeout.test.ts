@@ -13,6 +13,7 @@ import {
   passing,
   rerun,
   runnerRepository,
+  runners,
 } from "./linked-tests.helpers.ts";
 import { blocked, incomplete, makeRepository } from "./repository.helpers.ts";
 
@@ -67,7 +68,7 @@ describeRunners((runner) => {
       for (const pid of pids) signal(pid, "SIGKILL");
     }
   });
-});
+}, runners);
 
 test("a vite.config that never loads stops the search for test settings after one short wait", async () => {
   const app = (name: string, config: string) => ({

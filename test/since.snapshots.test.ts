@@ -34,7 +34,7 @@ test(name, () => {});
 `;
 const updateSnapshots = invoker(60_000);
 
-describeRunners(({ name, imports }) => {
+describeRunners(({ name, installs, imports }) => {
   const { header, separator, hint, update } = formats[name];
   const undo = ["cart", "undo"].join(separator);
   const redo = ["cart", "redo"].join(separator);
@@ -189,7 +189,7 @@ describe("cart", () => {
 });
 test("keeps \`ticks\` and \\\\ slashes", ${matching("other")});
 `;
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       ".gitignore": "node_modules\n",
       "rules.toml": evidence("linked", "block", "a.test.js#total") + evidence("whole", "warn", "a.test.js"),
       "prices.json": prices(1, 1),

@@ -22,15 +22,16 @@ const typed = {
   code: "src/limits.ts",
   source: "const LIMIT = 100;\nexport const fits = (items: number): boolean => items <= LIMIT;\n",
 };
-const styles = [
-  {
-    name: "vitest",
-    ...typed,
-    header: `import assert from "node:assert/strict";
+const vitest = {
+  ...typed,
+  header: `import assert from "node:assert/strict";
 import { test } from "vitest";
 import { fits } from "../src/limits.ts";
 `,
-  },
+};
+const styles = [
+  { name: "vitest", ...vitest },
+  { name: "vitest-4", ...vitest },
   {
     name: "jest",
     code: "src/limits.js",

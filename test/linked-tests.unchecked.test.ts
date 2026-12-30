@@ -21,6 +21,8 @@ const differences = {
     inverted: `test.fails("first", () => { throw new Error("detail"); });
   test("second", { fails: true }, () => { throw new Error("detail"); });`,
     quiet: "{ dangerouslyIgnoreUnhandledErrors: true, onUnhandledError: () => false }",
+    teardown: '{ globalSetup: "./down.js" }',
+    down: 'export function teardown() { throw new Error("detail"); }\n',
   },
   jest: {
     options: '{ passWithNoTests: true, testPathIgnorePatterns: ["ignored"] }',
@@ -30,18 +32,20 @@ const differences = {
     inverted: `test.failing("first", () => { throw new Error("detail"); });
   test.failing.each([1])("second", () => { throw new Error("detail"); });`,
     quiet: "{ passWithNoTests: true }",
+    teardown: '{ globalTeardown: "./down.js" }',
+    down: 'module.exports = () => { throw new Error("detail"); };\n',
   },
 };
 
 describeRunners((runner) => {
-  const { name, imports, config } = runner;
-  const { options, ignored, missing, conditional, inverted, quiet } = differences[name];
+  const { name, installs, imports, config } = runner;
+  const { options, ignored, missing, conditional, inverted, quiet, teardown, down } = differences[name];
   const fine = `${imports("test")}test("fine", () => {});\n`;
   const excluded = `was not run by ${name} (fix: include it in the ${name} config)\n`;
 
   test("a test that did not run is never treated as tested and does not affect its neighbours", () => {
     const held = 'describe.skip("cart", () => { beforeAll(() => {}); });\n';
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       "rules.toml":
         evidence("skipped", "warn", "state.test.js#later") +
         evidence("planned", "warn", "state.test.js#someday") +
@@ -141,15 +145,16 @@ describe("cart", () => { throw new Error("detail"); });
   });
 
   test("an error the runner cannot place leaves only that call unchecked", () => {
-    const packages = ["stray", "config", "hook", "excluded", "healthy"];
-    const root = runnerRepository(name, {
+    const packages = ["stray", "config", "hook", "excluded", "healthy", "teardown"];
+    const root = runnerRepository(installs, {
       "rules.toml":
         evidence("stray", "warn", "packages/stray/stray.test.js") +
         evidence("calm", "block", "packages/stray/calm.test.js#fine") +
         evidence("config", "warn", "packages/config/a.test.js") +
         evidence("hook", "warn", "packages/hook/a.test.js") +
         evidence("excluded", "warn", "packages/excluded/spec/a.js") +
-        evidence("healthy", "block", "packages/healthy/a.test.js"),
+        evidence("healthy", "block", "packages/healthy/a.test.js") +
+        evidence("teardown", "block", "packages/teardown/a.test.js"),
       ...Object.fromEntries(packages.map((directory) => [`packages/${directory}/package.json`, "{}"])),
       "packages/stray/stray.test.js": `${imports("test")}${counting("../../..")}count("runs");
 test("fine", () => { void Promise.reject(new Error("detail")); });\n`,
@@ -162,6 +167,9 @@ test("fine", () => {});
 `,
       "packages/excluded/spec/a.js": fine,
       "packages/healthy/a.test.js": fine,
+      [`packages/teardown/${name}.config.js`]: config(teardown),
+      "packages/teardown/down.js": down,
+      "packages/teardown/a.test.js": fine,
     });
     const unchecked = (directory: string, file: string) =>
       `test "${directory}/${file}" not checked: ${name} reported an error ${rerun(runner, file, directory)}`;
@@ -172,7 +180,8 @@ test("fine", () => {});
           `calm rules.toml:8 ${unchecked("packages/stray", "calm.test.js")}` +
           `config rules.toml:12 ${unchecked("packages/config", "a.test.js")}` +
           `hook rules.toml:16 ${unchecked("packages/hook", "a.test.js")}` +
-          `excluded rules.toml:20 test "packages/excluded/spec/a.js" ${excluded}`,
+          `excluded rules.toml:20 test "packages/excluded/spec/a.js" ${excluded}` +
+          `teardown rules.toml:28 ${unchecked("packages/teardown", "a.test.js")}`,
       ),
     );
     assert.equal(readFileSync(join(root, "../runs"), "utf8"), "x");
