@@ -11,14 +11,16 @@ export interface TestReport {
   readonly outcome: "passed" | "flaky" | "failed" | "errored" | "inverted" | "empty" | "skipped";
 }
 
+type Failure = "failed" | "timed out";
+
 export interface ModuleReport {
   readonly file: string;
-  readonly status: "loaded" | "unloaded" | "custom runner";
+  readonly status: "loaded" | "unloaded" | "custom runner" | Failure;
   readonly tests: readonly TestReport[];
+  readonly limitMs?: number;
 }
 
 export type Names = Readonly<Record<string, readonly string[]>>;
-type Failure = "failed" | "timed out";
 export type RunResult = readonly ModuleReport[] | Failure;
 
 export interface Call {
@@ -52,6 +54,7 @@ export interface Caller {
 const CHILD = fileURLToPath(new URL(`in-runner/child${extname(import.meta.filename)}`, import.meta.url));
 const FIVE_MINUTES = 5 * 60 * 1000;
 const TEN_SECONDS = 10 * 1000;
+const RESERVE_PER_WAITING_FILE = 0.1;
 const END_LIMIT_MS = 1000;
 const END_POLL_MS = 5;
 const VITEST_ENV = { TEST: "true", VITEST: "true" };
@@ -68,15 +71,11 @@ export function createCaller(root: string, limits: Partial<Limits> = {}, env: En
     await child?.stop();
     return undefined;
   };
-  const run = async ({ job, directory, files, names, nodeOptions }: Call, limitMs = timeoutMs, ready?: Child) => {
+  const run = ({ job, directory, files, names, nodeOptions }: Call, limitMs = timeoutMs, ready?: Child) => {
     const cwd = join(root, directory);
-    const child = ready ?? startChild(job, cwd, nodeOptions, env);
-    try {
-      const reply = await child.ask({ job, directory: cwd, files, names }, limitMs);
-      return typeof reply === "boolean" ? "failed" : reply;
-    } finally {
-      await child.stop();
-    }
+    const open = () => startChild(job, cwd, nodeOptions, env);
+    const request = { job, directory: cwd, files, names };
+    return job === "node:test" ? runFileByFile(request, open, limitMs) : runWhole(request, ready ?? open(), limitMs);
   };
   const runOnce = async (call: Call, limitMs?: number): Promise<RunResult> =>
     run(call, limitMs, call.job === "vitest" ? await takeWarm() : undefined);
@@ -100,10 +99,51 @@ export function createCaller(root: string, limits: Partial<Limits> = {}, env: En
     },
     runTwice: async (call) => {
       const first = await runOnce(call);
-      return typeof first === "string" ? [first] : [first, await run(call)];
+      return typeof first === "string" ? [first] : [first, await runAgain(call, first, run)];
     },
     close,
   };
+}
+
+async function runWhole(request: Request, child: Child, limitMs: number) {
+  try {
+    const reply = await child.ask(request, limitMs);
+    return typeof reply === "boolean" ? "failed" : reply;
+  } finally {
+    await child.stop();
+  }
+}
+
+async function runFileByFile(request: Request, open: () => Child, limitMs: number): Promise<readonly ModuleReport[]> {
+  const reports: ModuleReport[] = [];
+  const deadline = performance.now() + limitMs;
+  let child: Child | undefined;
+  try {
+    for (const [index, file] of request.files.entries()) {
+      const left = deadline - performance.now();
+      const reserve = limitMs * RESERVE_PER_WAITING_FILE * (request.files.length - index - 1);
+      const share = Math.max(left - reserve, left / 2, 0);
+      child ??= open();
+      const reply = await child.ask({ ...request, files: [file] }, share);
+      if (typeof reply === "object") {
+        reports.push(...reply);
+        continue;
+      }
+      reports.push({ file, status: reply === "timed out" ? reply : "failed", tests: [], limitMs: share });
+      await child.stop();
+      child = undefined;
+    }
+  } finally {
+    await child?.stop();
+  }
+  return reports;
+}
+
+async function runAgain(call: Call, first: readonly ModuleReport[], run: (call: Call) => Promise<RunResult>) {
+  const unfinished = first.filter(({ status }) => status === "failed" || status === "timed out");
+  const files = call.files.filter((file) => unfinished.every((report) => report.file !== file));
+  const second = await run({ ...call, files });
+  return typeof second === "string" ? second : [...unfinished, ...second];
 }
 
 function startChild(job: Call["job"], cwd: string, nodeOptions: readonly string[], env: Environment): Child {
