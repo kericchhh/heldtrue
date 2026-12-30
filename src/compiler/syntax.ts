@@ -2,6 +2,7 @@ import {
   canHaveModifiers,
   isAsExpression,
   isBindingElement,
+  isCallExpression,
   isIdentifier,
   isNonNullExpression,
   isNumericLiteral,
@@ -62,6 +63,16 @@ export function isWrapper(node: Node) {
     isSatisfiesExpression(node) ||
     isTypeAssertion(node)
   );
+}
+
+export function strip(node: Node): Node {
+  if (isWrapper(node)) return strip(node.expression);
+  const [argument] = isCallExpression(node) && isFreeze(node.expression) ? node.arguments : [];
+  return argument === undefined ? node : strip(argument);
+}
+
+function isFreeze(callee: Node): boolean {
+  return isPropertyAccessExpression(callee) && isNamed(callee.expression, "Object") && callee.name.text === "freeze";
 }
 
 export function boundNames(name: BindingName): readonly string[] {

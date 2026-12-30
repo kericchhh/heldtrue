@@ -68,6 +68,38 @@ heldtrue first makes the code throw. If the test still passes, it does not run t
 
 Code with nothing to change, such as a constant string, is also reported as `not checked`.
 
+## Derived values
+
+Link the function that decides something, and `check` warns when another file works it out again:
+
+```toml
+[redirects-decided-once]
+promise = "Redirect statuses are decided in one place"
+level = "warn"
+boundary = { derived = "src/status.ts#isRedirect" }
+```
+
+```
+warn redirects-decided-once src/fetch.ts:12 works out its own "isRedirect" (fix: use "isRedirect" from "src/status.ts")
+```
+
+A copy only warns, even in a `block` rule. Two kinds of code can be linked:
+
+- **Code that reads properties.** A copy is something with the same name in another file that reads all the same properties.
+- **A function that tests membership in a constant set,** such as `REDIRECTS.has(status)`. A copy tests the same values in any order, under any name, with `.has`, `.includes` or a chain such as `status === 301 || status === 302` (or `!==` joined by `&&`).
+
+Anything else is reported as `not checked`.
+
+For sets:
+
+- The test must be the whole decision. Checks on the tested value, such as `typeof status === "number" &&`, and `const` statements before the `return` are fine. Link the function, not the set.
+- The values must be strings or numbers written out in the code, in this file or an imported one. `const`, `as const`, `Object.freeze`, spreads, `enum` members and properties of `const` objects are followed. A set that is built at run time, held in a class field, changed after it is made, comes from a package or comes from `Object.values(…)` is not compared, and the rule is `not checked` unless the function also reads properties of its arguments. A `===` chain on properties whose values cannot be worked out, such as `code === Codes.a || code === Codes.b` with `Codes` from a package, is compared as code that reads properties.
+- A change is seen only when the set, or a `const` alias of it, is changed in the file that makes it or in a file that imports it. Changes through a function parameter (`grow(REDIRECTS)`), another variable or object (`let list = REDIRECTS; list.push(500)`, `{ REDIRECTS }.REDIRECTS.push(500)`), `Array.prototype.push.call(REDIRECTS, 500)`, `await import(…)` or an inline `require(…)` are not seen, so a set changed that way is still compared.
+- Only the same set counts, not a subset or a superset. An `enum` member, or a number in a `const` object, only matches a member with the same names, so `State.Open` is not `Role.Admin` because both are `0`. A plain `0` matches either.
+- Code that uses the linked function's own constant, or that also calls the function, is not reported.
+- A set of one value is `not checked`. A copy of a two-value set is reported only when it tests something with the same name, such as `status` and `response.status`, or sits in something named like the function, because pairs like `0` and `1` mean different things in different places.
+- A copy is missed when it uses `switch`, `indexOf` or `some`, or when its file never spells out the values.
+
 ## Development
 
 ```sh

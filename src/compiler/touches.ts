@@ -11,6 +11,7 @@ import {
   isObjectLiteralExpression,
   isPostfixUnaryExpression,
   isPrefixUnaryExpression,
+  isPropertyAccessExpression,
   isPropertyAssignment,
   isSpreadAssignment,
   isSpreadElement,
@@ -19,10 +20,10 @@ import {
 import type { AccessExpression, Node } from "typescript/ast";
 import { accessedName, isWrapper } from "./syntax.ts";
 
-const MUTATING_FUNCTIONS: Readonly<Partial<Record<string, readonly string[]>>> = {
-  Object: ["assign", "defineProperty", "defineProperties", "setPrototypeOf"],
-  Reflect: ["set", "defineProperty", "deleteProperty"],
-};
+const MUTATING_FUNCTIONS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["Object", ["assign", "defineProperty", "defineProperties", "setPrototypeOf"]],
+  ["Reflect", ["set", "defineProperty", "deleteProperty"]],
+]);
 export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "push",
   "set",
@@ -41,6 +42,14 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "getOrInsertComputed",
 ]);
 
+const REORDERING: ReadonlySet<string> = new Set(["sort", "reverse"]);
+
+export function changedObjects(node: Node): readonly Node[] {
+  const isReorder =
+    isCallExpression(node) && isPropertyAccessExpression(node.expression) && REORDERING.has(node.expression.name.text);
+  return isReorder ? [] : touchedObjects(node);
+}
+
 export function touchedObjects(node: Node): readonly Node[] {
   if (!isCallExpression(node)) return changedTargets(node).map(({ expression }) => expression);
   if (!isAccessExpression(node.expression)) return [];
@@ -49,7 +58,7 @@ export function touchedObjects(node: Node): readonly Node[] {
   if (
     method !== undefined &&
     isIdentifier(expression) &&
-    MUTATING_FUNCTIONS[expression.text]?.includes(method) === true
+    MUTATING_FUNCTIONS.get(expression.text)?.includes(method) === true
   ) {
     return node.arguments.slice(0, 1);
   }

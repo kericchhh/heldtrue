@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { ALL_BUT_DEFAULT, NAMESPACE } from "../compiler/compiler.ts";
-import type { Binding } from "../compiler/compiler.ts";
+import type { Binding, Exported, Owned, OwnedSet, Reference, Scan, Sets } from "../compiler/compiler.ts";
 import { isCode } from "./modules.ts";
 import type { Project, Target } from "./modules.ts";
 import { quote, quoteInFull } from "../shared/quote.ts";
@@ -75,46 +75,122 @@ function describeChange({ level }: Rule, { file, name }: LinkBoundary, isUnclear
   };
 }
 
-export function checkDerived(
-  { root, compiler, modules }: Project,
-  files: readonly string[],
-  { rule, link }: LinkedRule,
-): readonly Problem[] {
-  const { file: written, name, line } = link;
+export function checkDerived(project: Project, files: readonly string[], linked: LinkedRule): readonly Problem[] {
+  const { root, compiler, modules } = project;
+  const { rule, link } = linked;
+  const { file: written, name } = link;
   const owner = locateFile(root, written);
   const exported = owner !== undefined && isCode(owner) ? compiler.findExported(join(root, owner), name) : undefined;
-  if (exported === undefined) return [missingExport(rule, link, "function or variable")];
-  if (exported.reads.length === 0) {
-    const message = `boundary ${quote(name)} reads no property to compare`;
-    return [{ status: "not checked", rule: rule.id, file: RULES_FILE, line, message, fix: "verify it by hand" }];
-  }
+  if (owner === undefined || exported === undefined) return [missingExport(rule, link, "function or variable")];
+  const others = files.filter((file) => file !== owner);
+  const { owned, reads, copies } = compareSets(project, others, { file: owner, name }, exported);
+  if (reads.length === 0 && copies === undefined) return [notAnalysed(linked, owned)];
   const isOwner = ({ file }: Target) => file === owner;
-  const usesOwner = (from: string, { reference, name: imported }: Binding) => {
-    const target = modules.resolve(from, reference);
-    const reached = isOwner(target)
-      ? [imported]
-      : followReexports(modules, target, [imported], isOwner).map((stop) => stop.name);
-    return mayBring(reached, exported.names);
+  const usesOwner = (from: string, { reference, name: imported }: Binding) =>
+    mayBring(reached(modules, from, { reference, names: [imported] }, isOwner), exported.names);
+  const label = quoteInFull(exported.ownName || name);
+  return [...findRecomputed(project, others, { ...exported, reads }), ...(copies ?? [])]
+    .filter(({ file, uses }) => !uses.some((binding) => usesOwner(file, binding)))
+    .map(({ file, line }) => ({
+      status: "warn",
+      rule: rule.id,
+      file,
+      line,
+      message: `works out its own ${label}`,
+      fix: `use ${label} from ${quoteInFull(written)}`,
+    }));
+}
+
+function compareSets(
+  { compiler, modules }: Project,
+  others: readonly string[],
+  { file, name }: { readonly file: string; readonly name: string },
+  exported: Exported,
+) {
+  const sets = compiler.openSets((from, reference) => locateCode(modules, from, reference));
+  const owned = sets.readOwned(file, name);
+  const canCompare = isComparable(owned) && !isChanged(modules, [file, ...others], sets, owned);
+  return {
+    owned,
+    reads: owned?.reads ?? exported.reads,
+    copies: canCompare ? findCopies(sets, others, owned) : undefined,
   };
-  return files
-    .filter((file) => file !== owner)
-    .flatMap((file) =>
-      compiler
-        .findComputations(join(root, file), exported.ownName)
-        .filter(
-          ({ reads, uses }) =>
-            exported.reads.every((property) => reads.includes(property)) &&
-            !uses.some((binding) => usesOwner(file, binding)),
-        )
-        .map(({ line: at }): Problem => ({
-          status: "warn",
-          rule: rule.id,
-          file,
-          line: at,
-          message: `works out its own ${quoteInFull(exported.ownName)}`,
-          fix: `use ${quoteInFull(exported.ownName)} from ${quoteInFull(written)}`,
-        })),
-    );
+}
+
+function reached(
+  modules: Project["modules"],
+  from: string,
+  { reference, names }: { readonly reference: Reference; readonly names: readonly string[] },
+  isStop: (target: Target) => boolean,
+): readonly string[] {
+  const target = modules.resolve(from, reference);
+  return isStop(target) ? names : followReexports(modules, target, names, isStop).map((stop) => stop.name);
+}
+
+function isChanged(modules: Project["modules"], files: readonly string[], sets: Sets, owned: OwnedSet): boolean {
+  const { isChanged: isChangedByName, defaults } = sets.trace(files, owned);
+  const isDefaultExporter = ({ file }: Target) => file !== undefined && defaults.has(file);
+  const isImporter = (from: string) =>
+    modules
+      .read(from)
+      .imports.some(
+        ({ reference, names }) =>
+          reference !== undefined && reached(modules, from, { reference, names }, isDefaultExporter).length > 0,
+      );
+  const isChangedByImporter = () => files.some((file) => isImporter(file) && sets.inspect(file, owned).isChanged);
+  return isChangedByName || (defaults.size > 0 && isChangedByImporter());
+}
+
+function locateCode(modules: Project["modules"], from: string, reference: Reference): string | undefined {
+  const { file } = modules.resolve(from, reference);
+  return file !== undefined && isCode(file) ? file : undefined;
+}
+
+function findRecomputed({ root, compiler }: Project, files: readonly string[], { ownName, reads }: Exported) {
+  if (reads.length === 0) return [];
+  return files.flatMap((file) =>
+    compiler
+      .findComputations(join(root, file), ownName)
+      .filter((computation) => reads.every((property) => computation.reads.includes(property)))
+      .map(({ line, uses }) => ({ file, line, uses })),
+  );
+}
+
+function isComparable(owned: Owned): owned is OwnedSet {
+  return owned !== undefined && !("unknown" in owned) && owned.values.size > 1;
+}
+
+function findCopies(sets: Sets, files: readonly string[], owned: OwnedSet) {
+  const scans = new Map<string, Scan>();
+  const visit = (names: readonly string[]) => {
+    for (const file of files) {
+      const scan = scans.has(file) ? undefined : sets.scan(file, owned, names);
+      if (scan !== undefined) scans.set(file, scan);
+    }
+  };
+  visit([]);
+  const aliases = [...scans.values()].flatMap((scan) => scan.aliases);
+  if (aliases.length > 0) visit(aliases);
+  return [...scans].flatMap(([file, { copies }]) => copies.map((copy) => ({ file, ...copy })));
+}
+
+function notAnalysed({ rule, link }: LinkedRule, owned: Owned): Problem {
+  const message = `boundary ${quote(link.name)} cannot be analysed: ${describeLimit(owned)}`;
+  return {
+    status: "not checked",
+    rule: rule.id,
+    file: RULES_FILE,
+    line: link.line,
+    message,
+    fix: "verify it by hand",
+  };
+}
+
+function describeLimit(owned: Owned): string {
+  if (owned === undefined)
+    return "derived supports functions that read properties, or whose whole result is a test for membership in a constant set";
+  if (!("unknown" in owned) && owned.values.size < 2) return "a set needs two values or more to tell its copies apart";
+  return `${quote("unknown" in owned ? owned.unknown : owned.text)} is not a constant set of strings or numbers`;
 }
 
 function mayBring(imported: readonly string[], names: readonly string[]): boolean {
