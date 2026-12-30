@@ -54,7 +54,7 @@ export interface Caller {
 const CHILD = fileURLToPath(new URL(`in-runner/child${extname(import.meta.filename)}`, import.meta.url));
 const FIVE_MINUTES = 5 * 60 * 1000;
 const TEN_SECONDS = 10 * 1000;
-const RESERVE_PER_WAITING_FILE = 0.1;
+const RESERVE_PER_WAITING_FILE = 1 / 30;
 const END_LIMIT_MS = 1000;
 const END_POLL_MS = 5;
 const VITEST_ENV = { TEST: "true", VITEST: "true" };

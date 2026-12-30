@@ -107,7 +107,9 @@ test("a node:test file that never finishes is the only one not checked and leave
       evidence("shaky", "block", "shaky.test.js") +
       evidence("fine", "block", "fine.test.js") +
       evidence("named", "warn", "stuck.test.js#fine"),
-    "slow.test.js": file('test("slow", () => new Promise((resolve) => setTimeout(resolve, 3000)));\n'),
+    "slow.test.js": file(
+      'test("slow", () => new Promise((resolve) => setTimeout(resolve, count("slow") === 1 ? 16_000 : 0)));\n',
+    ),
     "stuck.test.js": file(`count("stuck");
 test("fine", () => {});
 test("never", () => new Promise(() => {
@@ -125,8 +127,11 @@ test("never", () => new Promise(() => {
   });
   const node = { command: "node --test" };
   const result = (name: string, what: string) => `test "${name}.test.js" ${what} ${rerun(node, `${name}.test.js`)}`;
-  const stuck = result("stuck", "not checked: node:test did not finish within N seconds");
-  const { stdout, ...outcome } = await checkRepository(root, { test: createTestProducer({ timeoutMs: 12_000 }) });
+  const stuck = result(
+    "stuck",
+    "not checked: node:test did not finish within N seconds; the package's node:test files share 5 minutes",
+  );
+  const { stdout, ...outcome } = await checkRepository(root, { test: createTestProducer({ timeoutMs: 30_000 }) });
   const pids = readPids(join(root, "../pids"));
   try {
     assert.deepEqual(
@@ -139,6 +144,7 @@ test("never", () => new Promise(() => {
           `named rules.toml:28 ${stuck}`,
       ),
     );
+    assert.equal(readFileSync(join(root, "../slow"), "utf8"), "xx");
     assert.equal(readFileSync(join(root, "../stuck"), "utf8"), "x");
     assert.equal(readFileSync(join(root, "../crash"), "utf8"), "x");
     assert.equal(readFileSync(join(root, "../fine"), "utf8"), "xx");
