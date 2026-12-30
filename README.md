@@ -33,6 +33,7 @@ When every link to a file has a `#name`, only the named tests and their hooks ru
 
 These rules are only for `node:test`:
 
+- The linked files of one package run one after another, with five minutes for each of the two runs. A file that takes too long, for example because a test leaves a server running, is stopped and reported as `not checked`, and the other files still run. A file is stopped once it has used all the time left but 10 seconds for each file still waiting, or half of the time left if that is more.
 - The whole file also runs when it does not spell out the named test's title, when another test may start a subtest with that name, or when heldtrue cannot parse the file.
 - A failing subtest with the linked name is missed when the file also has a test with that name, and the subtest is started from another file, or by a renamed `test` function with a computed title.
 
