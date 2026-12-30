@@ -20,7 +20,9 @@ const differences = {
   vitest: {
     ordering: '{ globalSetup: "./setup.js", fileParallelism: false, sequence: { shuffle: true } }',
     project: (name: string) => `{ test: { name: "${name}", setupFiles: "./${name}.js" } }`,
-    writing: '{ reporters: ["json"], outputFile: "report.json", projects: [{ test: { name: "only" } }] }',
+    writing:
+      '{ reporters: ["json"], outputFile: "report.json", projects: [{ test: { name: "only" } }], ' +
+      'experimental: { fsModuleCache: true, fsModuleCachePath: "modules" } }',
     noting:
       'async ({ annotate }) => { await annotate("note", { path: "reporter.cjs" }); expect("a").toMatchSnapshot(); }',
     storing:
