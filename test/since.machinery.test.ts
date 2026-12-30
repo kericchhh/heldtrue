@@ -3,7 +3,14 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { branchFromMain, commitAll, git, mergeIntoMain, startRepository, writeRules } from "./git.helpers.ts";
-import { describeRunners, evidence, heldtrueWithRunner, manifest, runnerRepository } from "./linked-tests.helpers.ts";
+import {
+  describeRunners,
+  evidence,
+  heldtrueWithRunner,
+  manifest,
+  runnerRepository,
+  runners,
+} from "./linked-tests.helpers.ts";
 import { blocked, error, pass, rule, writeFiles } from "./repository.helpers.ts";
 import { approval, request } from "./since.helpers.ts";
 
@@ -188,7 +195,7 @@ describeRunners(({ name, imports }) => {
     writeFiles(root, files);
     assert.deepEqual(check(root), warning(config));
   });
-});
+}, runners);
 
 test("jest settings in package.json count as its config, and other package.json edits do not", () => {
   const packageJson = (version: string, jest: object) =>

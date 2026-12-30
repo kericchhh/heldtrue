@@ -20,7 +20,9 @@ const differences = {
   vitest: {
     ordering: '{ globalSetup: "./setup.js", fileParallelism: false, sequence: { shuffle: true } }',
     project: (name: string) => `{ test: { name: "${name}", setupFiles: "./${name}.js" } }`,
-    writing: '{ reporters: ["json"], outputFile: "report.json" }',
+    writing: '{ reporters: ["json"], outputFile: "report.json", projects: [{ test: { name: "only" } }] }',
+    noting:
+      'async ({ annotate }) => { await annotate("note", { path: "reporter.cjs" }); expect("a").toMatchSnapshot(); }',
     storing:
       '{ projects: [{ test: { name: "usual", include: ["usual.test.js"], experimental: { viteModuleRunner: false } } }, ' +
       '{ test: { name: "own", include: ["own.test.js"], snapshotEnvironment: "./storage.ts" } }] }',
@@ -35,6 +37,7 @@ export default new Storage();
     ordering: '{ globalSetup: "./setup.js", randomize: true }',
     project: (name: string) => `{ displayName: "${name}", setupFiles: ["./${name}.js"] }`,
     writing: '{ collectCoverage: true, cacheDirectory: "<rootDir>/.cache", reporters: ["<rootDir>/reporter.cjs"] }',
+    noting: '() => { expect("a").toMatchSnapshot(); }',
     storing:
       '{ projects: [{ displayName: "usual", testMatch: ["**/usual.test.js"] }, ' +
       '{ displayName: "own", testMatch: ["**/own.test.js"], snapshotResolver: "./storage.ts" }] }',
@@ -46,11 +49,11 @@ exports.testPathForConsistencyCheck = "a.test.js";
 };
 
 describeRunners((runner) => {
-  const { name, imports, exports, config } = runner;
-  const { ordering, project, writing, storing, storage } = differences[name];
+  const { name, installs, imports, exports, config } = runner;
+  const { ordering, project, writing, noting, storing, storage } = differences[name];
 
   test("a link covers exactly the tests it names and a failure follows the rule level", () => {
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       "rules.toml":
         evidence("file", "block", "src/cart.test.js") +
         evidence("title", "block", "src/cart.test.js#undo") +
@@ -101,7 +104,7 @@ test(\`keeps \${1 + 1} items\`, () => {});
   });
 
   test("each package runs its linked files in two equal calls and explain runs only its own rule", () => {
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       "rules.toml":
         evidence("whole", "warn", "packages/a/cart.test.js") +
         evidence("named", "warn", "packages/a/cart.test.js#undo") +
@@ -157,7 +160,7 @@ test("one", () => { expect(globalThis.side).toBe("b"); });
 test("two", () => { expect(globalThis.side).toBe("a"); });
 test("both", () => { expect(1).toBe(2); });
 `;
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       "rules.toml":
         evidence("slow-a", "block", "slow-a.test.js") +
         evidence("slow-b", "block", "slow-b.test.js") +
@@ -180,13 +183,13 @@ test("both", () => { expect(1).toBe(2); });
   });
 
   test("a missing snapshot fails and the project files stay untouched", () => {
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       "rules.toml":
         evidence("stored", "block", "snapshot.test.js#stored") + evidence("inline", "block", "snapshot.test.js#inline"),
       [`${name}.config.js`]: config(writing),
       "reporter.cjs":
         'module.exports = class { onRunComplete() { require("node:fs").writeFileSync("report.json", ""); } };\n',
-      "snapshot.test.js": `${imports("expect, test")}test("stored", () => { expect("a").toMatchSnapshot(); });
+      "snapshot.test.js": `${imports("expect, test")}test("stored", ${noting});
 test("inline", () => { expect("a").toMatchInlineSnapshot(); });
 `,
     });
@@ -216,7 +219,7 @@ test("inline", () => { expect("a").toMatchInlineSnapshot(); });
 test("changed", () => { expect(1).toMatchSnapshot(); });
 `;
     const stored = ["__snapshots__/usual.test.js.snap", "own.stored"];
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       "rules.toml":
         evidence("usual", "block", "usual.test.js#fine") +
         evidence("own", "block", "own.test.js#fine") +

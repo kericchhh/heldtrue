@@ -24,11 +24,11 @@ const broken = '() => { throw new Error("detail"); }';
 const unskip = "(fix: remove the skip or link another test)\n";
 
 describeRunners((runner) => {
-  const { name, imports } = runner;
+  const { name, installs, imports } = runner;
   const { each, whole } = retrying[name];
 
   test("a test that passes in only one run or after a retry is flaky and follows the rule level", () => {
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       "rules.toml":
         evidence("stable", "block", "cart.test.js#save") +
         evidence("single", "warn", "cart.test.js#cart > undo") +
@@ -78,7 +78,7 @@ ${whole}
   });
 
   test("a test that either run left unchecked is never treated as tested", () => {
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       "rules.toml":
         evidence("dropped", "block", "state.test.js#dropped") +
         evidence("resumed", "warn", "state.test.js#resumed") +

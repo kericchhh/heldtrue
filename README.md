@@ -22,7 +22,7 @@ To stop weakened rules from reaching `main`, see [running heldtrue in CI](docs/c
 
 `check` runs each linked test file twice with the runner it uses:
 
-- **Vitest 5** or **Jest 30**, when the file imports `vitest` or the nearest `package.json` lists the runner.
+- **Vitest 4.1 or 5**, or **Jest 30**, when the file imports `vitest` or the nearest `package.json` lists the runner. Other versions, Vitest 4.0 included, are not checked. A Vite or Vitest config above the folder of `rules.toml` is never read, although Vitest 4 would search there.
 - **`node:test`**, when the file has an `import` of `node:test`. Nothing needs installing. A file that loads it with `require` is not recognised, and custom loader flags are only used if they are in `NODE_OPTIONS`. Nothing is checked while `NODE_OPTIONS` filters tests, for example with `--test-skip-pattern`.
 
 When every link to a file has a `#name`, only the named tests and their hooks run. One link without a `#name` runs the whole file. A `testNamePattern` in the Vitest or Jest config is used instead of the names, and a named test that it leaves out counts as skipped.

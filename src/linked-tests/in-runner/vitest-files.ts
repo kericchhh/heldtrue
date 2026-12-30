@@ -30,7 +30,7 @@ export async function runFiles(files: readonly string[], names: Names): Promise<
   const entry = createRequire(join(process.cwd(), "package.json")).resolve("vitest/node");
   const api: unknown = await import(pathToFileURL(entry).href);
   if (!isVitestNode(api)) throw new Error("vitest has no createVitest");
-  const vitest = await api.createVitest(OPTIONS);
+  const vitest = await createVitest(api);
   for (const project of vitest.projects) {
     const { config } = project;
     project.provide("heldtrueSnapshotEnvironment", config.snapshotEnvironment ?? "");
@@ -54,6 +54,12 @@ export async function runFiles(files: readonly string[], names: Names): Promise<
     .toSorted((a, b) => compareText(a.project.name, b.project.name))
     .map((testModule) => reportModule(testModule, linked.get(testModule.moduleId) ?? ""));
   return [...custom, ...reports];
+}
+
+async function createVitest(api: typeof VitestNode): Promise<VitestNode.Vitest> {
+  if (!api.version.startsWith("4.")) return api.createVitest(OPTIONS);
+  const { createVitest4 } = await import("./vitest-4.ts");
+  return createVitest4(api, OPTIONS);
 }
 
 function skipUnnamed(

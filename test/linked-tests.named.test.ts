@@ -144,11 +144,11 @@ test("order", steps);
 });
 
 describeRunners((runner) => {
-  const { name, imports } = runner;
+  const { name, installs, imports } = runner;
   const result = (file: string, outcome: string) => `test "${file}" ${outcome} ${rerun(runner, file)}`;
 
   test("each file runs only the tests its own links name, twice, or everything when one link names the file", () => {
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       "rules.toml":
         evidence("lost", "block", "cart.test.js#lost") +
         evidence("shaky", "block", "cart.test.js#shaky") +
@@ -204,7 +204,7 @@ test("lost", () => { count("lost-elsewhere"); });
   });
 
   test("a named test runs without its file's other tests and never passes when it is missing or skipped by another test's only", () => {
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       "rules.toml":
         evidence("calm", "block", "calm.test.js#fine") +
         evidence("missing", "block", "missing.test.js#gone") +
@@ -232,7 +232,7 @@ test("ship", () => { expect(paid).toBe(true); });
   });
 
   test("a named test that the config's testNamePattern leaves out counts as skipped", () => {
-    const root = runnerRepository(name, {
+    const root = runnerRepository(installs, {
       "rules.toml": evidence("undo", "block", "cart.test.js#undo") + evidence("paid", "block", "cart.test.js#paid"),
       [`${name}.config.js`]: runner.config('{ testNamePattern: "paid" }'),
       "cart.test.js": `${imports("test")}test("undo", () => {});\ntest("paid", () => {});\n`,

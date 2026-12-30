@@ -7,11 +7,17 @@ import { incomplete, makeRepository, pass } from "./repository.helpers.ts";
 
 test("the import, then the nearest listing inside the repository, chooses an installed supported runner", () => {
   const bare = 'test("fine", () => {});\n';
-  const old = (name: string, version: string) => ({
-    [`packages/old-${name}/package.json`]: manifest(name),
-    [`packages/old-${name}/node_modules/${name}/package.json`]: JSON.stringify({ name, version }),
-    [`packages/old-${name}/a.test.js`]: bare,
-  });
+  const refused = [
+    ["vitest", "3.2.7", "needs vitest 4.1 or 5, found 3.2.7 (fix: upgrade vitest)"],
+    ["vitest", "4.0.18", "needs vitest 4.1 or 5, found 4.0.18 (fix: upgrade vitest)"],
+    ["vitest", "6.0.0", "needs vitest 4.1 or 5, found 6.0.0 (fix: use vitest 4.1 or 5)"],
+    ["jest", "29.7.0", "needs jest 30, found 29.7.0 (fix: upgrade jest)"],
+  ] as const;
+  const old = refused.flatMap(([name, version]): [string, string][] => [
+    [`packages/${version}/package.json`, manifest(name)],
+    [`packages/${version}/node_modules/${name}/package.json`, JSON.stringify({ name, version })],
+    [`packages/${version}/a.test.js`, bare],
+  ]);
   const root = makeRepository({
     "../package.json": manifest("vitest"),
     "../vitest.config.js": 'export default { test: { setupFiles: "./gone.js" } };\n',
@@ -24,8 +30,9 @@ test("the import, then the nearest listing inside the repository, chooses an ins
       evidence("no-vitest", "warn", "packages/vitest/a.test.js") +
       evidence("no-jest", "warn", "packages/jest/a.test.js") +
       evidence("import-only", "warn", "packages/none/imported.test.ts") +
-      evidence("old-vitest", "warn", "packages/old-vitest/a.test.js") +
-      evidence("old-jest", "warn", "packages/old-jest/a.test.js"),
+      refused
+        .map(([, version]) => evidence(version.replaceAll(".", "-"), "warn", `packages/${version}/a.test.js`))
+        .join(""),
     "packages/none/package.json": "{}",
     "packages/none/a.test.js": bare,
     "packages/none/imported.test.ts": passing,
@@ -40,8 +47,7 @@ test("the import, then the nearest listing inside the repository, chooses an ins
     "packages/vitest/a.test.js": bare,
     "packages/jest/package.json": manifest("jest"),
     "packages/jest/a.test.js": bare,
-    ...old("vitest", "4.3.2"),
-    ...old("jest", "29.7.0"),
+    ...Object.fromEntries(old),
   });
   install(join(root, "packages/both"), "vitest", "jest");
   const missing = (name: string) => `needs ${name}, which is not installed (fix: install the project's dependencies)\n`;
@@ -49,16 +55,31 @@ test("the import, then the nearest listing inside the repository, chooses an ins
     heldtrueWithRunner(root, "check"),
     incomplete(
       'none rules.toml:4 test "packages/none/a.test.js" has no supported runner ' +
-        "(fix: add vitest 5 or jest 30 to package.json)\n" +
+        "(fix: add vitest 4.1 or 5, or jest 30, to package.json)\n" +
         'both rules.toml:8 test "packages/both/a.test.js" has both vitest and jest ' +
         '(fix: import from "vitest" or list one runner)\n' +
         `no-vitest rules.toml:20 test "packages/vitest/a.test.js" ${missing("vitest")}` +
         `no-jest rules.toml:24 test "packages/jest/a.test.js" ${missing("jest")}` +
         `import-only rules.toml:28 test "packages/none/imported.test.ts" ${missing("vitest")}` +
-        'old-vitest rules.toml:32 test "packages/old-vitest/a.test.js" needs vitest 5, found 4.3.2 (fix: upgrade vitest)\n' +
-        'old-jest rules.toml:36 test "packages/old-jest/a.test.js" needs jest 30, found 29.7.0 (fix: upgrade jest)\n',
+        refused
+          .map(
+            ([, version, problem], index) =>
+              `${version.replaceAll(".", "-")} rules.toml:${32 + 4 * index} test "packages/${version}/a.test.js" ${problem}\n`,
+          )
+          .join(""),
     ),
   );
+});
+
+test("vitest 4 reads no config from outside the repository", () => {
+  const root = makeRepository({
+    "../vitest.config.js": 'throw new Error("detail");\n',
+    "package.json": manifest("vitest"),
+    "rules.toml": evidence("app", "block", "a.test.js"),
+    "a.test.js": passing,
+  });
+  install(root, "vitest-4");
+  assert.deepEqual(heldtrueWithRunner(root, "check"), pass());
 });
 
 test("a package without a config of its own runs from the nearest one above it, whichever runner it uses", () => {

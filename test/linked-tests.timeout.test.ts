@@ -5,7 +5,15 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { checkRepository } from "../src/commands/check.ts";
 import { createTestProducer } from "../src/linked-tests/evidence.ts";
-import { describeRunners, evidence, manifest, passing, rerun, runnerRepository } from "./linked-tests.helpers.ts";
+import {
+  describeRunners,
+  evidence,
+  manifest,
+  passing,
+  rerun,
+  runnerRepository,
+  runners,
+} from "./linked-tests.helpers.ts";
 import { incomplete } from "./repository.helpers.ts";
 
 function signal(pid: number, name: "SIGKILL" | 0): boolean {
@@ -55,7 +63,7 @@ describeRunners((runner) => {
       for (const pid of pids) signal(pid, "SIGKILL");
     }
   });
-});
+}, runners);
 
 test("a vite.config that never loads stops the search for test settings after one short wait", async () => {
   const app = (name: string, config: string) => ({

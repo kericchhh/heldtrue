@@ -8,12 +8,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { describeRunners, evidence, runnerRepository } from "./linked-tests.helpers.ts";
 import { cli } from "./repository.helpers.ts";
 
-describeRunners(({ name, imports }) => {
+describeRunners(({ installs, imports }) => {
   test(
     "an interrupted check stops with the signal and leaves no runner process alive",
     { timeout: 30_000 },
     async () => {
-      const root = runnerRepository(name, {
+      const root = runnerRepository(installs, {
         "rules.toml": evidence("waiting", "block", "waiting.test.js"),
         "waiting.test.js": `${imports("test")}const { renameSync, writeFileSync } = process.getBuiltinModule("node:fs");
 test("waits", async () => {
