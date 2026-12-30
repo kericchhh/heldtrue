@@ -1,5 +1,5 @@
 [[approval]]
-id = "fc2359eb-d8d7-4ea9-8a60-607319969a4a"
+id = "d9aed62f-7707-4d87-8ab1-0c6e1925eadb"
 rule = "checks-stay-strict"
 file = "rules.toml"
 change = "file \"test/linked-tests.helpers.ts\" changed"
@@ -9,7 +9,7 @@ since = "origin/main"
 content = "5782475c6e650f9de9e8b59123f9afd7eb885e4194b35b435bf734276bd38d38"
 
 [[approval]]
-id = "c22bbaa3-c430-46de-990e-d947d6b707bf"
+id = "62cda026-5d6b-4886-a752-d6e9f247c0cb"
 rule = "checks-stay-strict"
 file = "rules.toml"
 change = "file \"test/repository.helpers.ts\" changed"
@@ -19,21 +19,21 @@ since = "origin/main"
 content = "cee40477d277f0dfb3ab17e1fb6c01352be7f4feb825fe6130702e485d475708"
 
 [[approval]]
-id = "948c70bd-18d0-41bb-9e40-7bb488717b2d"
+id = "6a80ea68-2dc3-4272-9715-9be44316a46d"
 rule = "manifest-needs-approval"
 file = "rules.toml"
 change = "file \"package-lock.json\" changed"
-reason = "KER-93 (Vitest 4 support). Adds dev dependency vitest-4 = npm:vitest@4.1.12 (published 2026-10-15) so the tests run against a real Vitest 4, and adds the alias vitest-4:vitest to the lockfile-lint allow list in check:dependencies. The lockfile gains 18 packages, all published more than two weeks ago, loses the 'peer' flag on 38 entries because Vitest 4 depends on vite directly, and the npm audit result is unchanged."
+reason = "KER-93 (Vitest 4 support). Adds dev dependency vitest-4 = npm:vitest@4.1.12 (published 2026-10-15) so the tests run against a real Vitest 4, and adds the alias vitest-4:vitest to the lockfile-lint allow list in check:dependencies. The lockfile gains 18 packages and loses the 'peer' flag on 38 entries because Vitest 4 depends on vite directly."
 state = "pending"
 since = "origin/main"
-content = "dd710d09d160548b1d0a1fd72ec896130948970c4b32d21b5923889f47366bec"
+content = "5d2aa4b57fdcb70cf51826d28f0a283f653bf13bd923995252eb7e88cbd24948"
 
 [[approval]]
-id = "3eb63770-41b7-4970-8df4-5b27111cde69"
+id = "ea24f25c-8fe4-4987-9b24-dd2a58e9bc3b"
 rule = "manifest-needs-approval"
 file = "rules.toml"
 change = "file \"package.json\" changed"
-reason = "KER-93 (Vitest 4 support). Adds dev dependency vitest-4 = npm:vitest@4.1.12 (published 2026-10-15) so the tests run against a real Vitest 4, and adds the alias vitest-4:vitest to the lockfile-lint allow list in check:dependencies. The lockfile gains 18 packages, all published more than two weeks ago, loses the 'peer' flag on 38 entries because Vitest 4 depends on vite directly, and the npm audit result is unchanged."
+reason = "KER-93 (Vitest 4 support). Adds dev dependency vitest-4 = npm:vitest@4.1.12 (published 2026-10-15) so the tests run against a real Vitest 4, and adds the alias vitest-4:vitest to the lockfile-lint allow list in check:dependencies. The lockfile gains 18 packages and loses the 'peer' flag on 38 entries because Vitest 4 depends on vite directly."
 state = "pending"
 since = "origin/main"
-content = "7450cc39aac0e6f7cb3290ff64eefe05b1c342ed76941c8640c41a0fcc08af74"
+content = "bb7bc6bd4f1c34d02ab73b7958dd640cf3c42910d5feae377f53217177f7364a"

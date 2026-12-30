@@ -139,6 +139,14 @@ function readRun(result: RunResult, target: Target, unrun: Finding): readonly Te
   if (result === "timed out") return { message: `not checked: ${name} ran longer than 5 minutes`, fix };
   const modules = result.filter(({ file }) => file === target.file);
   if (modules.length === 0) return { message: `was not run by ${name}`, fix: `include it in the ${name} config` };
+  if (modules.some(({ status }) => status === "failed")) return unrun;
+  const limitMs = modules.find(({ status }) => status === "timed out")?.limitMs;
+  if (limitMs !== undefined) {
+    const seconds = Math.ceil(limitMs / 1000);
+    const waited = `${seconds} second${seconds === 1 ? "" : "s"}`;
+    const shared = `the package's ${name} files share 5 minutes`;
+    return { message: `not checked: ${name} did not finish within ${waited}; ${shared}`, fix };
+  }
   if (modules.some(({ status }) => status === "custom runner")) {
     return { message: `uses a custom ${name} runner`, fix: `use the default ${custom}` };
   }
